@@ -1,0 +1,18 @@
+name: querious-geo
+version: 0.1.0
+
+authors:
+  - Stephen Belanger
+
+description: |
+  Geospatial geometries (Point, LineString, Polygon), WKT & GeoJSON codecs,
+  Geohash encoding/decoding, pure-Crystal generic R-Tree spatial index,
+  and vectorized SQL ST_* UDFs for Querious.
+
+crystal: '>= 1.22.0'
+license: MIT
+
+dependencies:
+  querious-engine:
+    github: querious-cr/engine
+    branch: main
