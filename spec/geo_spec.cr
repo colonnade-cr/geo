@@ -54,7 +54,7 @@ describe "Querious::Geo" do
 
       expect_raises(ArgumentError) { Geometry.from_wkt("POINT(1)") }
       expect_raises(ArgumentError) { Geometry.from_wkt("POINT(1 2) extra") }
-      expect_raises(ArgumentError) { Geometry.from_wkt("MULTIPOINT((1 2))") }
+      expect_raises(ArgumentError) { Geometry.from_wkt("INVALIDGEOM((1 2))") }
       expect_raises(ArgumentError) { Geometry.from_geojson("not json") }
       expect_raises(ArgumentError) { Geometry.from_geojson(%({"type":"Unknown","coordinates":[1,2]})) }
     end
@@ -84,9 +84,17 @@ describe "Querious::Geo" do
       Geo.contains?(donut, Point.new(1.0, 1.0)).should be_true
       Geo.within?(Point.new(8.5, 5.0), donut).should be_true
 
-      # On exterior boundary & corner
-      Geo.contains?(donut, Point.new(0.0, 5.0)).should be_true
-      Geo.contains?(donut, Point.new(10.0, 10.0)).should be_true
+      # On exterior boundary & corner: OGC ST_Covers is true, ST_Contains is false!
+      Geo.covers?(donut, Point.new(0.0, 5.0)).should be_true
+      Geo.covers?(donut, Point.new(10.0, 10.0)).should be_true
+      Geo.covered_by?(Point.new(0.0, 5.0), donut).should be_true
+      Geo.contains?(donut, Point.new(0.0, 5.0)).should be_false
+      Geo.contains?(donut, Point.new(10.0, 10.0)).should be_false
+      Geo.within?(Point.new(0.0, 5.0), donut).should be_false
+
+      # On hole boundary: ST_Covers is true, ST_Contains is false!
+      Geo.covers?(donut, Point.new(3.0, 5.0)).should be_true
+      Geo.contains?(donut, Point.new(3.0, 5.0)).should be_false
 
       # Strictly inside hole
       Geo.contains?(donut, Point.new(5.0, 5.0)).should be_false
@@ -493,6 +501,316 @@ describe "Querious::Geo" do
         matched_cells[2].should eq(Geohash.encode(40.7829, -73.9654, 7))
 
         Geometry.from_geojson(matched_geojsons[0]).should eq(Point.new(-73.9855, 40.7580))
+      end
+    end
+  end
+
+  describe "OGC Multi-geometries, EMPTY, WKB/EWKB, validation, and predicates" do
+    it "round-trips MultiPoint, MultiLineString, MultiPolygon, GeometryCollection, and EMPTY via WKT, GeoJSON, and WKB/EWKB" do
+      geoms = [
+        Geometry.from_wkt("POINT EMPTY"),
+        Geometry.from_wkt("LINESTRING EMPTY"),
+        Geometry.from_wkt("POLYGON EMPTY"),
+        Geometry.from_wkt("MULTIPOINT EMPTY"),
+        Geometry.from_wkt("MULTILINESTRING EMPTY"),
+        Geometry.from_wkt("MULTIPOLYGON EMPTY"),
+        Geometry.from_wkt("GEOMETRYCOLLECTION EMPTY"),
+        Geometry.from_wkt("MULTIPOINT((1 2), (3 4))"),
+        Geometry.from_wkt("MULTIPOINT(1 2, 3 4)"),
+        Geometry.from_wkt("MULTILINESTRING((0 0, 1 1), (2 2, 4 2))"),
+        Geometry.from_wkt("MULTIPOLYGON(((0 0, 4 0, 4 4, 0 4, 0 0)), ((10 0, 14 0, 14 4, 10 4, 10 0), (11 1, 13 1, 13 3, 11 3, 11 1)))"),
+        Geometry.from_wkt("GEOMETRYCOLLECTION(POINT(1 2), LINESTRING(0 0, 3 4), POLYGON((0 0, 2 0, 2 2, 0 2, 0 0)))"),
+      ]
+
+      geoms.each do |g|
+        # WKT round-trip
+        Geometry.from_wkt(g.to_wkt).should eq(g)
+        # GeoJSON round-trip
+        Geometry.from_geojson(g.to_geojson).should eq(g)
+        # Little-endian WKB round-trip
+        Geometry.from_wkb(g.to_wkb(little_endian: true)).should eq(g)
+        # Big-endian XDR WKB round-trip
+        Geometry.from_wkb(g.to_wkb(little_endian: false)).should eq(g)
+      end
+
+      # EWKB & EWKT SRID round-trip
+      pt_srid = Geometry.from_wkt("SRID=4326;POINT(-74.006 40.7128)")
+      pt_srid.srid.should eq(4326)
+      pt_srid.to_ewkt.should eq("SRID=4326;POINT(-74.006 40.7128)")
+      ewkb = pt_srid.to_ewkb
+      decoded_ewkb = Geometry.from_wkb(ewkb)
+      decoded_ewkb.should eq(pt_srid)
+      decoded_ewkb.srid.should eq(4326)
+
+      # Truncated / corrupt WKB rejected cleanly without OOM
+      expect_raises(ArgumentError) { Geometry.from_wkb(Bytes[1_u8, 1_u8, 0_u8]) }
+      expect_raises(ArgumentError) { Geometry.from_wkb(Bytes[9_u8, 1_u8, 0_u8, 0_u8, 0_u8]) }
+      # Huge element count exceeding remaining bytes rejected
+      bad_count = IO::Memory.new
+      bad_count.write_byte(1_u8)
+      bad_count.write_bytes(2_u32, IO::ByteFormat::LittleEndian) # LineString
+      bad_count.write_bytes(100_000_000_u32, IO::ByteFormat::LittleEndian)
+      expect_raises(ArgumentError) { Geometry.from_wkb(bad_count.to_slice) }
+    end
+
+    it "evaluates concave polygon and hole containment accurately (no false positives)" do
+      # U-shaped concave polygon: outer [0..10]x[0..10] with a notch [3..7]x[4..10]
+      u_poly = Geometry.from_wkt(
+        "POLYGON((0 0, 10 0, 10 10, 7 10, 7 4, 3 4, 3 10, 0 10, 0 0))"
+      ).as(Polygon)
+
+      # Line bridging across the U notch: both endpoints (1,8) and (9,8) are inside,
+      # AND even if we pick endpoints so midpoint (5,8) is outside, or asymmetric crossing!
+      bridge_line = Geometry.from_wkt("LINESTRING(1 8, 9 8)")
+      Geo.contains?(u_poly, bridge_line).should be_false
+      Geo.covers?(u_poly, bridge_line).should be_false
+      Geo.crosses?(bridge_line, u_poly).should be_true
+
+      # Asymmetric line whose midpoint (2.5, 8) IS inside the left arm,
+      # while part of the segment crosses the notch [3..7] to (7.5, 8)!
+      # Wait: midpoint of (0.5, 8) to (7.5, 8) is (4.0, 8) outside;
+      # midpoint of (0.1, 8) to (9.5, 2) or concave notch at [4..6]:
+      notch_poly = Geometry.from_wkt(
+        "POLYGON((0 0, 10 0, 10 10, 6 10, 6 4, 4 4, 4 10, 0 10, 0 0))"
+      ).as(Polygon)
+      # Segment from (0.5, 8) to (6.5, 8): midpoint is (3.5, 8) which IS inside left arm,
+      # yet [4..6] is OUTSIDE the notch! Naive endpoint+midpoint check would falsely return true!
+      tricky_line = Geometry.from_wkt("LINESTRING(0.5 8, 6.5 8)")
+      Geo.contains?(notch_poly, tricky_line).should be_false
+      Geo.covers?(notch_poly, tricky_line).should be_false
+
+      # Line completely inside the bottom bar of the U
+      inside_line = Geometry.from_wkt("LINESTRING(1 2, 9 2)")
+      Geo.contains?(u_poly, inside_line).should be_true
+      Geo.covers?(u_poly, inside_line).should be_true
+
+      # Line strictly along the exterior boundary: covers=true, contains=false
+      bdy_line = Geometry.from_wkt("LINESTRING(0 0, 10 0)")
+      Geo.covers?(u_poly, bdy_line).should be_true
+      Geo.contains?(u_poly, bdy_line).should be_false
+      Geo.touches?(bdy_line, u_poly).should be_true
+
+      # Polygon-in-polygon with hole: outer donut [0..10] minus hole [4..6]
+      donut = Geometry.from_wkt(
+        "POLYGON((0 0, 10 0, 10 10, 0 10, 0 0), (4 4, 6 4, 6 6, 4 6, 4 4))"
+      ).as(Polygon)
+      # Inner polygon [2..8]x[2..8] has all vertices & edges in donut,
+      # yet encloses the hole [4..6] — must NOT be contained or covered!
+      encloses_hole = Geometry.from_wkt("POLYGON((2 2, 8 2, 8 8, 2 8, 2 2))")
+      Geo.contains?(donut, encloses_hole).should be_false
+      Geo.covers?(donut, encloses_hole).should be_false
+
+      # Inner polygon [2..8]x[2..8] WITH the same hole [4..6] IS contained!
+      matching_donut = Geometry.from_wkt(
+        "POLYGON((2 2, 8 2, 8 8, 2 8, 2 2), (4 4, 6 4, 6 6, 4 6, 4 4))"
+      )
+      Geo.contains?(donut, matching_donut).should be_true
+      Geo.covers?(donut, matching_donut).should be_true
+
+      # Inner polygon strictly in the solid band [1..3]x[1..9] IS contained!
+      band_poly = Geometry.from_wkt("POLYGON((1 1, 3 1, 3 9, 1 9, 1 1))")
+      Geo.contains?(donut, band_poly).should be_true
+      Geo.covers?(donut, band_poly).should be_true
+    end
+
+    it "validates polygons accurately with is_valid?" do
+      valid_poly = Geometry.from_wkt(
+        "POLYGON((0 0, 10 0, 10 10, 0 10, 0 0), (1 1, 3 1, 3 3, 1 3, 1 1), (6 6, 8 6, 8 8, 6 8, 6 6))"
+      )
+      Geo.is_valid?(valid_poly).should be_true
+      valid_poly.valid?.should be_true
+
+      # Self-intersecting bowtie polygon
+      bowtie = Geometry.from_wkt("POLYGON((0 0, 10 10, 10 0, 0 10, 0 0))")
+      Geo.is_valid?(bowtie).should be_false
+
+      # Hole outside exterior
+      bad_hole_out = Geometry.from_wkt(
+        "POLYGON((0 0, 10 0, 10 10, 0 10, 0 0), (12 12, 15 12, 15 15, 12 15, 12 12))"
+      )
+      Geo.is_valid?(bad_hole_out).should be_false
+
+      # Overlapping holes
+      bad_overlap_holes = Geometry.from_wkt(
+        "POLYGON((0 0, 10 0, 10 10, 0 10, 0 0), (2 2, 6 2, 6 6, 2 6, 2 2), (4 4, 8 4, 8 8, 4 8, 4 4))"
+      )
+      Geo.is_valid?(bad_overlap_holes).should be_false
+
+      # Degenerate collapsed collinear ring (zero area)
+      collapsed = Geometry.from_wkt("POLYGON((0 0, 5 0, 10 0, 0 0))")
+      Geo.is_valid?(collapsed).should be_false
+    end
+
+    it "evaluates OGC predicates (touches, crosses, overlaps, disjoint, equals, dwithin) and constructive ops" do
+      sq1 = Geometry.from_wkt("POLYGON((0 0, 4 0, 4 4, 0 4, 0 0))")
+      sq2 = Geometry.from_wkt("POLYGON((4 0, 8 0, 8 4, 4 4, 4 0))") # shares edge x=4
+      sq3 = Geometry.from_wkt("POLYGON((2 2, 6 2, 6 6, 2 6, 2 2))") # overlaps sq1
+      sq4 = Geometry.from_wkt("POLYGON((10 10, 12 10, 12 12, 10 12, 10 10))") # disjoint
+      sq1_rev = Geometry.from_wkt("POLYGON((4 4, 4 0, 0 0, 0 4, 4 4))")
+
+      Geo.touches?(sq1, sq2).should be_true
+      Geo.overlaps?(sq1, sq2).should be_false
+      Geo.overlaps?(sq1, sq3).should be_true
+      Geo.touches?(sq1, sq3).should be_false
+      Geo.disjoint?(sq1, sq4).should be_true
+      Geo.equals?(sq1, sq1_rev).should be_true
+      Geo.dwithin?(Point.new(0.0, 0.0), Point.new(3.0, 4.0), 5.0).should be_true
+      Geo.dwithin?(Point.new(0.0, 0.0), Point.new(3.0, 4.0), 4.9).should be_false
+
+      # Line crosses line & line overlaps line
+      l1 = Geometry.from_wkt("LINESTRING(0 0, 4 4)")
+      l2 = Geometry.from_wkt("LINESTRING(0 4, 4 0)")
+      Geo.crosses?(l1, l2).should be_true
+      Geo.overlaps?(l1, l2).should be_false
+
+      l3 = Geometry.from_wkt("LINESTRING(0 0, 4 0)")
+      l4 = Geometry.from_wkt("LINESTRING(2 0, 6 0)")
+      Geo.overlaps?(l3, l4).should be_true
+      Geo.crosses?(l3, l4).should be_false
+
+      # Length, perimeter, centroid, envelope, convex_hull, simplify
+      Geo.length(Geometry.from_wkt("LINESTRING(0 0, 3 4, 3 10)")).should be_close(11.0, 1e-9)
+      Geo.perimeter(sq1).should be_close(16.0, 1e-9)
+      Geo.centroid(sq1).should eq(Point.new(2.0, 2.0))
+      Geo.equals?(Geo.envelope(Geometry.from_wkt("MULTIPOINT((1 2), (5 7))")), Geometry.from_wkt("POLYGON((1 2, 5 2, 5 7, 1 7, 1 2))")).should be_true
+
+      hull = Geo.convex_hull(Geometry.from_wkt("MULTIPOINT((0 0), (4 0), (2 1), (4 4), (0 4), (2 2))"))
+      Geo.equals?(hull, sq1).should be_true
+
+      zigzag = Geometry.from_wkt("LINESTRING(0 0, 1 0.1, 2 -0.1, 3 0.05, 4 0)")
+      simplified = Geo.simplify(zigzag, 0.5).as(LineString)
+      simplified.points.size.should eq(2)
+      simplified.points.first.should eq(Point.new(0.0, 0.0))
+      simplified.points.last.should eq(Point.new(4.0, 0.0))
+    end
+
+    it "supports RTree#delete and RTree.bulk_load (STR) matching brute-force results" do
+      rng = Random.new(2026)
+      entries = Array({BBox, Int32}).new(400) do |i|
+        cx = rng.rand * 200.0 - 100.0
+        cy = rng.rand * 200.0 - 100.0
+        bb = BBox.new(cx, cy, cx + rng.rand * 4.0, cy + rng.rand * 4.0)
+        {bb, i}
+      end
+
+      tree = RTree(Int32).bulk_load(entries, max_entries: 8)
+      tree.size.should eq(400)
+
+      # Verify STR bulk_load against brute force
+      15.times do
+        qx = rng.rand * 160.0 - 80.0
+        qy = rng.rand * 160.0 - 80.0
+        qb = BBox.new(qx, qy, qx + 25.0, qy + 25.0)
+        expected = entries.compact_map { |bb, id| bb.intersects?(qb) ? id : nil }.sort
+        tree.query(qb).sort.should eq(expected)
+      end
+
+      nn = tree.nearest(0.0, 0.0, 10)
+      brute = entries.map { |bb, id| {id, bb.min_dist(0.0, 0.0)} }.sort_by(&.[1]).first(10)
+      nn.size.should eq(10)
+      10.times { |i| nn[i][1].should be_close(brute[i][1], 1e-9) }
+
+      # Delete half the items (triggering underflows and CondenseTree reinsertions)
+      remaining = entries.dup
+      200.times do |i|
+        bb, id = entries[i * 2]
+        tree.delete(bb, id).should be_true
+        tree.delete(bb, id).should be_false
+      end
+      remaining.reject! { |_, id| id.even? }
+      tree.size.should eq(200)
+
+      10.times do
+        qx = rng.rand * 160.0 - 80.0
+        qy = rng.rand * 160.0 - 80.0
+        qb = BBox.new(qx, qy, qx + 35.0, qy + 35.0)
+        expected = remaining.compact_map { |bb, id| bb.intersects?(qb) ? id : nil }.sort
+        tree.query(qb).sort.should eq(expected)
+      end
+
+      # Delete remaining entries down to 0
+      remaining.each { |bb, id| tree.delete(bb, id).should be_true }
+      tree.size.should eq(0)
+      tree.query(BBox.new(-200.0, -200.0, 200.0, 200.0)).should be_empty
+    end
+
+    it "executes all new OGC/Sedona SQL UDFs with zero memory leaks" do
+      with_checked_pool do |pool|
+        session = Session.new(runtime_env: RuntimeEnv.new(memory_pool: pool))
+        session.register_geo_functions
+
+        schema = Schema.new([
+          Field.new("g1", DataType.utf8_view, nullable: true),
+          Field.new("g2", DataType.utf8_view, nullable: true),
+        ])
+        c1 = Utf8ViewArray.from_nullable([
+          "POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))",
+          "LINESTRING(0 0, 3 4)",
+          nil,
+        ], pool: pool)
+        c2 = Utf8ViewArray.from_nullable([
+          "POINT(0 5)",
+          "LINESTRING(0 4, 3 0)",
+          nil,
+        ], pool: pool)
+        batch = RecordBatch.new(schema, [c1.as(ColumnArray), c2.as(ColumnArray)])
+        begin
+          session.register_batches("ogc_t", schema, [batch])
+          sql = <<-SQL
+            SELECT
+              st_covers(g1, g2) AS cov,
+              st_covered_by(g2, g1) AS cov_by,
+              st_contains(g1, g2) AS cont,
+              st_touches(g1, g2) AS tch,
+              st_crosses(g1, g2) AS crs,
+              st_overlaps(g1, g2) AS ovl,
+              st_disjoint(g1, g2) AS disj,
+              st_equals(g1, g1) AS eq_self,
+              st_dwithin(g1, g2, 1.0) AS dw,
+              st_length(g1) AS len,
+              st_perimeter(g1) AS perim,
+              st_centroid(g1) AS cent,
+              st_envelope(g1) AS env,
+              st_convex_hull(g1) AS hull,
+              st_simplify(g1, 0.1) AS simp,
+              st_is_valid(g1) AS valid,
+              st_srid(st_set_srid(g1, 4326)) AS srid4326,
+              st_as_wkt(st_geom_from_wkb(st_as_binary(g1))) AS wkb_rt,
+              st_as_wkt(st_geom_from_geojson(st_as_geojson(g1))) AS gj_rt,
+              st_as_wkt(st_geom_from_wkt(g1)) AS wkt_rt
+            FROM ogc_t
+          SQL
+          res = session.collect(session.sql(sql))
+          begin
+            r = res[0]
+            # Row 0: polygon vs boundary point (0 5)
+            r["cov"].as(BooleanArray).to_a.should eq([true, false, nil])
+            r["cov_by"].as(BooleanArray).to_a.should eq([true, false, nil])
+            r["cont"].as(BooleanArray).to_a.should eq([false, false, nil])
+            r["tch"].as(BooleanArray).to_a.should eq([true, false, nil])
+            r["crs"].as(BooleanArray).to_a.should eq([false, true, nil])
+            r["ovl"].as(BooleanArray).to_a.should eq([false, false, nil])
+            r["disj"].as(BooleanArray).to_a.should eq([false, false, nil])
+            r["eq_self"].as(BooleanArray).to_a.should eq([true, true, nil])
+            r["dw"].as(BooleanArray).to_a.should eq([true, true, nil])
+            r["len"].as(Float64Array).to_a.should eq([0.0, 5.0, nil])
+            r["perim"].as(Float64Array).to_a.should eq([40.0, 0.0, nil])
+            r["cent"].as(Utf8ViewArray)[0].should eq("POINT(5 5)")
+            r["env"].as(Utf8ViewArray)[0].should eq("POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))")
+            r["hull"].as(Utf8ViewArray)[0].should eq("POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))")
+            r["simp"].as(Utf8ViewArray)[1].should eq("LINESTRING(0 0, 3 4)")
+            r["valid"].as(BooleanArray).to_a.should eq([true, true, nil])
+            r["srid4326"].as(Int64Array).to_a.should eq([4326_i64, 4326_i64, nil])
+            r["wkb_rt"].as(Utf8ViewArray)[0].should eq("POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))")
+            r["wkb_rt"].as(Utf8ViewArray)[1].should eq("LINESTRING(0 0, 3 4)")
+            r["gj_rt"].as(Utf8ViewArray)[0].should eq("POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))")
+            r["wkt_rt"].as(Utf8ViewArray)[0].should eq("POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))")
+          ensure
+            res.each(&.release)
+          end
+        ensure
+          batch.release
+        end
       end
     end
   end

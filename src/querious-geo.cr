@@ -1,5 +1,6 @@
 require "querious-engine"
 require "./querious/geo/geometry"
+require "./querious/geo/wkb"
 require "./querious/geo/geohash"
 require "./querious/geo/rtree"
 require "./querious/geo/geo_functions"

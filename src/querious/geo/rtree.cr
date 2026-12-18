@@ -179,6 +179,112 @@ module Querious
         @root = Node(T).new(leaf: true, capacity: @max_entries + 1)
       end
 
+      # Sort-Tile-Recursive (STR) bulk loader constructing a tightly packed,
+      # minimal-overlap R-Tree from `entries` in O(N log N) time.
+      def self.bulk_load(entries : Array({BBox, T}), max_entries : Int32 = 16) : RTree(T)
+        tree = new(max_entries: max_entries)
+        return tree if entries.empty?
+
+        m = tree.max_entries
+        n = entries.size
+        # 1. Pack leaf nodes via STR: sort by X-center, slice into sqrt(ceil(N/M))
+        #    vertical strips, sort each strip by Y-center, group by M.
+        leaf_count = (n + m - 1) // m
+        slices = Math.max(1, Math.sqrt(leaf_count.to_f64).ceil.to_i32)
+        slice_cap = slices * m
+
+        sorted = entries.dup
+        sorted.sort! do |a, b|
+          cx_a = a[0].min_x + a[0].max_x
+          cx_b = b[0].min_x + b[0].max_x
+          cmp = cx_a <=> cx_b
+          cmp != 0 ? cmp : ((a[0].min_y + a[0].max_y) <=> (b[0].min_y + b[0].max_y))
+        end
+
+        nodes = Array(Node(T)).new(leaf_count)
+        pos = 0
+        while pos < n
+          slice_end = Math.min(pos + slice_cap, n)
+          # Sort this vertical slice by Y-center
+          slice_len = slice_end - pos
+          if slice_len > 1
+            sub = sorted[pos, slice_len]
+            sub.sort! { |a, b| (a[0].min_y + a[0].max_y) <=> (b[0].min_y + b[0].max_y) }
+            slice_len.times { |k| sorted[pos + k] = sub[k] }
+          end
+
+          k = pos
+          while k < slice_end
+            group_end = Math.min(k + m, slice_end)
+            leaf = Node(T).new(leaf: true, capacity: m + 1)
+            j = k
+            while j < group_end
+              bb, val = sorted[j]
+              leaf.bboxes << bb
+              leaf.values << val
+              j += 1
+            end
+            leaf.recompute_bbox
+            nodes << leaf
+            k = group_end
+          end
+          pos = slice_end
+        end
+
+        # 2. Recursively pack internal levels upward using STR until a single root remains.
+        while nodes.size > 1
+          nn = nodes.size
+          parent_count = (nn + m - 1) // m
+          pslices = Math.max(1, Math.sqrt(parent_count.to_f64).ceil.to_i32)
+          pslice_cap = pslices * m
+
+          nodes.sort! do |a, b|
+            cx_a = a.bbox.min_x + a.bbox.max_x
+            cx_b = b.bbox.min_x + b.bbox.max_x
+            cmp = cx_a <=> cx_b
+            cmp != 0 ? cmp : ((a.bbox.min_y + a.bbox.max_y) <=> (b.bbox.min_y + b.bbox.max_y))
+          end
+
+          parents = Array(Node(T)).new(parent_count)
+          p_pos = 0
+          while p_pos < nn
+            p_end = Math.min(p_pos + pslice_cap, nn)
+            p_len = p_end - p_pos
+            if p_len > 1
+              sub_n = nodes[p_pos, p_len]
+              sub_n.sort! { |a, b| (a.bbox.min_y + a.bbox.max_y) <=> (b.bbox.min_y + b.bbox.max_y) }
+              p_len.times { |k| nodes[p_pos + k] = sub_n[k] }
+            end
+
+            k = p_pos
+            while k < p_end
+              g_end = Math.min(k + m, p_end)
+              parent = Node(T).new(leaf: false, capacity: m + 1)
+              j = k
+              while j < g_end
+                child = nodes[j]
+                parent.bboxes << child.bbox
+                parent.children << child
+                j += 1
+              end
+              parent.recompute_bbox
+              parents << parent
+              k = g_end
+            end
+            p_pos = p_end
+          end
+          nodes = parents
+        end
+
+        tree.set_bulk_root(nodes[0], n)
+        tree
+      end
+
+      protected def set_bulk_root(root : Node(T), count : Int32) : Nil
+        @root = root
+        @size = count
+      end
+
       # Inserts `value` indexed by `bbox`.
       def insert(bbox : BBox, value : T) : Nil
         split_node = insert_recursive(@root, bbox, value)
@@ -191,6 +297,91 @@ module Querious
           new_root.children << split_node
           new_root.bbox = @root.bbox.expand(split_node.bbox)
           @root = new_root
+        end
+      end
+
+      # Deletes one entry matching `bbox` and `value`. Returns `true` if found
+      # and removed, `false` otherwise. Maintains R-Tree balance via CondenseTree
+      # orphan reinsertion.
+      def delete(bbox : BBox, value : T) : Bool
+        return false if @size == 0 || !@root.bbox.intersects?(bbox)
+        orphans = [] of {BBox, T}
+        found = delete_recursive(@root, bbox, value, orphans)
+        return false unless found
+
+        @size -= 1
+        if @size == 0
+          @root = Node(T).new(leaf: true, capacity: @max_entries + 1)
+          return true
+        end
+
+        # Collapse redundant single-child internal root
+        while !@root.leaf? && @root.children.size == 1
+          @root = @root.children[0]
+        end
+
+        # Reinsert orphaned leaf entries from underflowed nodes
+        unless orphans.empty?
+          @size -= orphans.size
+          orphans.each do |obb, oval|
+            insert(obb, oval)
+          end
+        end
+
+        true
+      end
+
+      private def delete_recursive(
+        node : Node(T),
+        bbox : BBox,
+        value : T,
+        orphans : Array({BBox, T}),
+      ) : Bool
+        if node.leaf?
+          n = node.bboxes.size
+          i = 0
+          while i < n
+            if node.bboxes[i] == bbox && node.values[i] == value
+              node.bboxes.delete_at(i)
+              node.values.delete_at(i)
+              node.recompute_bbox unless node.bboxes.empty?
+              return true
+            end
+            i += 1
+          end
+          return false
+        end
+
+        n = node.children.size
+        i = 0
+        while i < n
+          if node.bboxes[i].intersects?(bbox)
+            child = node.children[i]
+            if delete_recursive(child, bbox, value, orphans)
+              if child.bboxes.size < @min_entries
+                # Underflow: detach child and collect all its leaf entries for reinsertion
+                node.children.delete_at(i)
+                node.bboxes.delete_at(i)
+                collect_leaf_entries(child, orphans)
+              else
+                node.bboxes[i] = child.bbox
+              end
+              node.recompute_bbox unless node.bboxes.empty?
+              return true
+            end
+          end
+          i += 1
+        end
+        false
+      end
+
+      private def collect_leaf_entries(node : Node(T), acc : Array({BBox, T})) : Nil
+        if node.leaf?
+          node.bboxes.size.times do |i|
+            acc << {node.bboxes[i], node.values[i]}
+          end
+        else
+          node.children.each { |c| collect_leaf_entries(c, acc) }
         end
       end
 
