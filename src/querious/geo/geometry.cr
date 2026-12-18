@@ -3,9 +3,12 @@ require "json"
 module Querious
   module Geo
     # Mean Earth radius in meters (IUGG / PostGIS ST_DistanceSphere).
-    EARTH_RADIUS_METERS = 6_371_008.8
-    private EPS                 =       1e-12
-    private DEG_TO_RAD          = Math::PI / 180.0
+    EARTH_RADIUS_METERS     = 6_371_008.8
+    private TWO_EARTH_R     = 2.0 * EARTH_RADIUS_METERS
+    private EPS             = 1e-12
+    private EPS_SQ          = EPS * EPS
+    private DEG_TO_RAD      = Math::PI / 180.0
+    private HALF_DEG_TO_RAD = Math::PI / 360.0
 
     # Axis-aligned 2D bounding box (`x` = longitude / easting, `y` = latitude / northing).
     struct BBox
@@ -61,20 +64,12 @@ module Querious
 
       @[AlwaysInline]
       def min_dist_sq(x : Float64, y : Float64) : Float64
-        dx = if x < @min_x
-               @min_x - x
-             elsif x > @max_x
-               x - @max_x
-             else
-               0.0
-             end
-        dy = if y < @min_y
-               @min_y - y
-             elsif y > @max_y
-               y - @max_y
-             else
-               0.0
-             end
+        dx1 = @min_x - x
+        dx2 = x - @max_x
+        dx = dx1 > 0.0 ? dx1 : (dx2 > 0.0 ? dx2 : 0.0)
+        dy1 = @min_y - y
+        dy2 = y - @max_y
+        dy = dy1 > 0.0 ? dy1 : (dy2 > 0.0 ? dy2 : 0.0)
         dx * dx + dy * dy
       end
 
@@ -306,13 +301,37 @@ module Querious
       getter exterior : Array(Point)
       getter holes : Array(Array(Point))
       getter bbox : BBox
+      protected getter hole_bboxes : Array(BBox)
+      protected getter ext_coords : Array(Float64)
+      protected getter hole_coords : Array(Array(Float64))
 
       def initialize(@exterior : Array(Point), @holes : Array(Array(Point)) = [] of Array(Point))
         raise ArgumentError.new("Polygon exterior ring requires at least 3 points") if @exterior.size < 3
+        @ext_coords = pack_ring_coords(@exterior)
+        @hole_bboxes = Array(BBox).new(@holes.size)
+        @hole_coords = Array(Array(Float64)).new(@holes.size)
         @holes.each do |hole|
           raise ArgumentError.new("Polygon hole ring requires at least 3 points") if hole.size < 3
+          @hole_bboxes << compute_bbox(hole)
+          @hole_coords << pack_ring_coords(hole)
         end
         @bbox = compute_bbox(@exterior)
+      end
+
+      private def pack_ring_coords(ring : Array(Point)) : Array(Float64)
+        n = ring.size
+        needs_close = ring[0].x != ring[n - 1].x || ring[0].y != ring[n - 1].y
+        total_pts = needs_close ? n + 1 : n
+        coords = Array(Float64).new(total_pts * 2)
+        ring.each do |pt|
+          coords << pt.x
+          coords << pt.y
+        end
+        if needs_close
+          coords << ring[0].x
+          coords << ring[0].y
+        end
+        coords
       end
 
       private def compute_bbox(pts : Array(Point)) : BBox
@@ -540,34 +559,44 @@ module Querious
 
     # Computes great-circle distance in meters using the Haversine formula
     # (`Point#x` = longitude in degrees, `Point#y` = latitude in degrees, `R = 6_371_008.8`).
+    @[AlwaysInline]
     def self.distance_sphere(p1 : Point, p2 : Point) : Float64
-      lat1 = p1.y * DEG_TO_RAD
-      lat2 = p2.y * DEG_TO_RAD
-      dlat = (p2.y - p1.y) * DEG_TO_RAD
-      dlon = (p2.x - p1.x) * DEG_TO_RAD
-
-      sin_dlat = Math.sin(dlat * 0.5)
-      sin_dlon = Math.sin(dlon * 0.5)
-      a = sin_dlat * sin_dlat + Math.cos(lat1) * Math.cos(lat2) * sin_dlon * sin_dlon
+      y1 = p1.y
+      y2 = p2.y
+      sin_dlat = Math.sin((y2 - y1) * HALF_DEG_TO_RAD)
+      sin_dlon = Math.sin((p2.x - p1.x) * HALF_DEG_TO_RAD)
+      a = sin_dlat * sin_dlat + Math.cos(y1 * DEG_TO_RAD) * Math.cos(y2 * DEG_TO_RAD) * sin_dlon * sin_dlon
       a = 0.0 if a < 0.0
       a = 1.0 if a > 1.0
-      c = 2.0 * Math.atan2(Math.sqrt(a), Math.sqrt(1.0 - a))
-      EARTH_RADIUS_METERS * c
+      TWO_EARTH_R * Math.asin(Math.sqrt(a))
     end
 
     # Returns `true` if `pt` lies inside or on the boundary of `poly`
     # (ray-casting with interior hole support and exact boundary check).
     def self.contains?(poly : Polygon, pt : Point) : Bool
+      px = pt.x
+      py = pt.y
       bb = poly.bbox
-      return false if pt.x < bb.min_x - EPS || pt.x > bb.max_x + EPS ||
-                      pt.y < bb.min_y - EPS || pt.y > bb.max_y + EPS
+      return false if px < bb.min_x - EPS || px > bb.max_x + EPS ||
+                      py < bb.min_y - EPS || py > bb.max_y + EPS
 
-      inside_ext, on_ext = ring_point_status(poly.exterior, pt)
+      inside_ext, on_ext = ring_coords_point_status(poly.ext_coords, px, py)
       return false unless inside_ext || on_ext
 
-      poly.holes.each do |hole|
-        inside_hole, on_hole = ring_point_status(hole, pt)
-        return false if inside_hole && !on_hole
+      h_coords = poly.hole_coords
+      h_count = h_coords.size
+      if h_count > 0
+        hb = poly.hole_bboxes
+        i = 0
+        while i < h_count
+          hbb = hb.unsafe_fetch(i)
+          if px >= hbb.min_x - EPS && px <= hbb.max_x + EPS &&
+             py >= hbb.min_y - EPS && py <= hbb.max_y + EPS
+            inside_hole, on_hole = ring_coords_point_status(h_coords.unsafe_fetch(i), px, py)
+            return false if inside_hole && !on_hole
+          end
+          i += 1
+        end
       end
 
       true
@@ -704,22 +733,29 @@ module Querious
       end
     end
 
-    private def self.point_on_segment?(pt : Point, a : Point, b : Point) : Bool
-      min_x = a.x < b.x ? a.x : b.x
-      max_x = a.x > b.x ? a.x : b.x
-      min_y = a.y < b.y ? a.y : b.y
-      max_y = a.y > b.y ? a.y : b.y
-      return false if pt.x < min_x - EPS || pt.x > max_x + EPS ||
-                      pt.y < min_y - EPS || pt.y > max_y + EPS
+    @[AlwaysInline]
+    private def self.point_on_segment_coords?(px : Float64, py : Float64, ax : Float64, ay : Float64, bx : Float64, by : Float64) : Bool
+      min_x = ax < bx ? ax : bx
+      max_x = ax > bx ? ax : bx
+      return false if px < min_x - EPS || px > max_x + EPS
+      min_y = ay < by ? ay : by
+      max_y = ay > by ? ay : by
+      return false if py < min_y - EPS || py > max_y + EPS
 
-      dx = b.x - a.x
-      dy = b.y - a.y
-      len = Math.hypot(dx, dy)
-      if len <= EPS
-        return Math.hypot(pt.x - a.x, pt.y - a.y) <= EPS
+      dx = bx - ax
+      dy = by - ay
+      len_sq = dx * dx + dy * dy
+      if len_sq <= EPS_SQ
+        ddx = px - ax
+        ddy = py - ay
+        return (ddx * ddx + ddy * ddy) <= EPS_SQ
       end
-      cross = (dx * (pt.y - a.y) - dy * (pt.x - a.x)).abs
-      (cross / len) <= EPS
+      cross = dx * (py - ay) - dy * (px - ax)
+      (cross * cross) <= EPS_SQ * len_sq
+    end
+
+    private def self.point_on_segment?(pt : Point, a : Point, b : Point) : Bool
+      point_on_segment_coords?(pt.x, pt.y, a.x, a.y, b.x, b.y)
     end
 
     private def self.point_on_linestring?(pt : Point, line : LineString) : Bool
@@ -729,16 +765,47 @@ module Querious
       false
     end
 
-    # Returns `{strictly_inside_by_ray_cast, on_boundary}` for a linear ring.
-    private def self.ring_point_status(ring : Array(Point), pt : Point) : {Bool, Bool}
+    # Returns `{strictly_inside_by_ray_cast, on_boundary}` for a pre-closed flat `[x0, y0, x1, y1, ...]` ring.
+    private def self.ring_coords_point_status(coords : Array(Float64), px : Float64, py : Float64) : {Bool, Bool}
+      len = coords.size
+      return {false, false} if len < 4
+      ptr = coords.to_unsafe
       inside = false
-      each_ring_segment(ring) do |a, b|
-        return {false, true} if point_on_segment?(pt, a, b)
-        if ((a.y > pt.y) != (b.y > pt.y))
-          x_intersect = (b.x - a.x) * (pt.y - a.y) / (b.y - a.y) + a.x
-          inside = !inside if pt.x < x_intersect
+
+      ax = ptr[0]
+      ay = ptr[1]
+      i = 2
+      while i < len
+        bx = ptr[i]
+        by = ptr[i + 1]
+        min_y = ay < by ? ay : by
+        max_y = ay > by ? ay : by
+        if py >= min_y - EPS && py <= max_y + EPS
+          min_x = ax < bx ? ax : bx
+          max_x = ax > bx ? ax : bx
+          if px >= min_x - EPS && px <= max_x + EPS
+            dx = bx - ax
+            dy = by - ay
+            len_sq = dx * dx + dy * dy
+            if len_sq <= EPS_SQ
+              ddx = px - ax
+              ddy = py - ay
+              return {false, true} if (ddx * ddx + ddy * ddy) <= EPS_SQ
+            else
+              cross = dx * (py - ay) - dy * (px - ax)
+              return {false, true} if (cross * cross) <= EPS_SQ * len_sq
+            end
+          end
+          if (ay > py) != (by > py)
+            x_intersect = (bx - ax) * (py - ay) / (by - ay) + ax
+            inside = !inside if px < x_intersect
+          end
         end
+        ax = bx
+        ay = by
+        i += 2
       end
+
       {inside, false}
     end
 
