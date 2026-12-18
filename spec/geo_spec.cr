@@ -643,8 +643,8 @@ describe "Querious::Geo" do
 
     it "evaluates OGC predicates (touches, crosses, overlaps, disjoint, equals, dwithin) and constructive ops" do
       sq1 = Geometry.from_wkt("POLYGON((0 0, 4 0, 4 4, 0 4, 0 0))")
-      sq2 = Geometry.from_wkt("POLYGON((4 0, 8 0, 8 4, 4 4, 4 0))") # shares edge x=4
-      sq3 = Geometry.from_wkt("POLYGON((2 2, 6 2, 6 6, 2 6, 2 2))") # overlaps sq1
+      sq2 = Geometry.from_wkt("POLYGON((4 0, 8 0, 8 4, 4 4, 4 0))")           # shares edge x=4
+      sq3 = Geometry.from_wkt("POLYGON((2 2, 6 2, 6 6, 2 6, 2 2))")           # overlaps sq1
       sq4 = Geometry.from_wkt("POLYGON((10 10, 12 10, 12 12, 10 12, 10 10))") # disjoint
       sq1_rev = Geometry.from_wkt("POLYGON((4 4, 4 0, 0 0, 0 4, 4 4))")
 

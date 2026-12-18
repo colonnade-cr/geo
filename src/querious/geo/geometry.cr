@@ -3,12 +3,12 @@ require "json"
 module Querious
   module Geo
     # Mean Earth radius in meters (IUGG / PostGIS ST_DistanceSphere).
-    EARTH_RADIUS_METERS     = 6_371_008.8
-    private TWO_EARTH_R     = 2.0 * EARTH_RADIUS_METERS
-    private EPS             = 1e-12
-    private EPS_SQ          = EPS * EPS
-    private DEG_TO_RAD      = Math::PI / 180.0
-    private HALF_DEG_TO_RAD = Math::PI / 360.0
+    EARTH_RADIUS_METERS = 6_371_008.8
+    private TWO_EARTH_R         = 2.0 * EARTH_RADIUS_METERS
+    private EPS                 = 1e-12
+    private EPS_SQ              = EPS * EPS
+    private DEG_TO_RAD          = Math::PI / 180.0
+    private HALF_DEG_TO_RAD     = Math::PI / 360.0
 
     # Axis-aligned 2D bounding box (`x` = longitude / easting, `y` = latitude / northing).
     struct BBox

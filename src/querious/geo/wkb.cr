@@ -6,16 +6,16 @@ module Querious
     # encoder and decoder supporting NDR (little-endian) and XDR (big-endian),
     # SRID tags (`0x2000_0000`), all 7 OGC Simple Feature types, and `EMPTY`.
     module WKB
-      BYTE_ORDER_XDR  = 0_u8 # Big-endian
-      BYTE_ORDER_NDR  = 1_u8 # Little-endian
+      BYTE_ORDER_XDR = 0_u8 # Big-endian
+      BYTE_ORDER_NDR = 1_u8 # Little-endian
 
-      TYPE_POINT               = 1_u32
-      TYPE_LINESTRING          = 2_u32
-      TYPE_POLYGON             = 3_u32
-      TYPE_MULTIPOINT          = 4_u32
-      TYPE_MULTILINESTRING     = 5_u32
-      TYPE_MULTIPOLYGON        = 6_u32
-      TYPE_GEOMETRYCOLLECTION  = 7_u32
+      TYPE_POINT              = 1_u32
+      TYPE_LINESTRING         = 2_u32
+      TYPE_POLYGON            = 3_u32
+      TYPE_MULTIPOINT         = 4_u32
+      TYPE_MULTILINESTRING    = 5_u32
+      TYPE_MULTIPOLYGON       = 6_u32
+      TYPE_GEOMETRYCOLLECTION = 7_u32
 
       EWKB_SRID_FLAG = 0x2000_0000_u32
       EWKB_Z_FLAG    = 0x8000_0000_u32
