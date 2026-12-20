@@ -479,39 +479,296 @@ module Querious
       end
     end
 
+    # Precomputed AoSoA-2 edge table for fast branchless / NEON point-in-ring queries.
+    # Each pair of edges occupies 16 contiguous Float64s (128 bytes):
+    #   [0..1]   x0     (lower-Y endpoint X)
+    #   [2..3]   y0     (lower-Y endpoint Y, y0 <= y1)
+    #   [4..5]   y1     (upper-Y endpoint Y)
+    #   [6..7]   dx     (x1 - x0)
+    #   [8..9]   dy     (y1 - y0 >= 0)
+    #   [10..11] min_x
+    #   [12..13] max_x
+    #   [14..15] tol_sq (EPS_SQ * (dx^2 + dy^2))
+    private class RingEdgeTable
+      getter pairs : Int32
+      getter data : Pointer(Float64)
+      getter? has_degenerate : Bool
+      getter ring_coords : Array(Float64)?
+      @buf : Slice(Float64)
+
+      def initialize(ring : Array(Point))
+        n = ring.size
+        if n < 2
+          @pairs = 0
+          @buf = Slice(Float64).empty
+          @data = @buf.to_unsafe
+          @has_degenerate = false
+          @ring_coords = nil
+          return
+        end
+
+        rptr = ring.to_unsafe
+        p_first = rptr[0]
+        p_last = rptr[n - 1]
+        needs_close = p_first.x != p_last.x || p_first.y != p_last.y
+        m = needs_close ? n : n - 1
+        pairs = (m + 1) >> 1
+        @pairs = pairs
+        @buf = Slice(Float64).new(pairs * 16, 0.0)
+        @data = @buf.to_unsafe
+        degen = false
+
+        p = 0
+        while p < pairs
+          off = p << 4
+          lane = 0
+          while lane < 2
+            idx = (p << 1) + lane
+            if idx < m
+              pa = rptr[idx]
+              pb = (idx + 1 < n) ? rptr[idx + 1] : p_first
+              ax = pa.x
+              ay = pa.y
+              bx = pb.x
+              by = pb.y
+              if ay <= by
+                ex0 = ax
+                ey0 = ay
+                ex1 = bx
+                ey1 = by
+              else
+                ex0 = bx
+                ey0 = by
+                ex1 = ax
+                ey1 = ay
+              end
+              edx = ex1 - ex0
+              edy = ey1 - ey0
+              len_sq = edx * edx + edy * edy
+              degen = true if len_sq <= EPS_SQ
+              @data[off + 0 + lane] = ex0
+              @data[off + 2 + lane] = ey0
+              @data[off + 4 + lane] = ey1
+              @data[off + 6 + lane] = edx
+              @data[off + 8 + lane] = edy
+              @data[off + 10 + lane] = ex0 < ex1 ? ex0 : ex1
+              @data[off + 12 + lane] = ex0 > ex1 ? ex0 : ex1
+              @data[off + 14 + lane] = EPS_SQ * len_sq
+            else
+              # Inert dummy lane: never crosses (y0 > y1), never on boundary (tol_sq < 0)
+              @data[off + 0 + lane] = 0.0
+              @data[off + 2 + lane] = 1.0
+              @data[off + 4 + lane] = -1.0
+              @data[off + 6 + lane] = 0.0
+              @data[off + 8 + lane] = 0.0
+              @data[off + 10 + lane] = 1.0
+              @data[off + 12 + lane] = -1.0
+              @data[off + 14 + lane] = -1.0
+            end
+            lane += 1
+          end
+          p += 1
+        end
+
+        @has_degenerate = degen
+        if degen
+          total_pts = needs_close ? n + 1 : n
+          coords = Array(Float64).new(total_pts * 2)
+          ring.each do |pt|
+            coords << pt.x
+            coords << pt.y
+          end
+          if needs_close
+            coords << p_first.x
+            coords << p_first.y
+          end
+          @ring_coords = coords
+        else
+          @ring_coords = nil
+        end
+      end
+
+      @[AlwaysInline]
+      def point_status(px : Float64, py : Float64) : {Bool, Bool}
+        if @has_degenerate
+          return Geo.ring_coords_point_status_exact(@ring_coords.not_nil!, px, py)
+        end
+        pairs = @pairs
+        return {false, false} if pairs == 0
+        ptr = @data
+
+        {% if flag?(:aarch64) %}
+          inside = 0_u64
+          on_b = 0_u64
+          eps = EPS
+          iters = pairs.to_u64
+          asm(
+            "fmov d0, ${2:d}\n" \
+            "dup v0.2d, v0.d[0]\n" \
+            "fmov d1, ${3:d}\n" \
+            "dup v1.2d, v1.d[0]\n" \
+            "fmov d2, ${4:d}\n" \
+            "dup v2.2d, v2.d[0]\n" \
+            "fadd v3.2d, v1.2d, v2.2d\n" \
+            "fsub v4.2d, v1.2d, v2.2d\n" \
+            "fadd v5.2d, v0.2d, v2.2d\n" \
+            "fsub v2.2d, v0.2d, v2.2d\n" \
+            "movi v6.2d, #0\n" \
+            "movi v7.2d, #0\n" \
+            "mov x9, $5\n" \
+            "mov x10, $6\n" \
+            "1:\n" \
+            "ldp q16, q17, [x9], #32\n" \
+            "ldp q18, q19, [x9], #32\n" \
+            "ldp q20, q21, [x9], #32\n" \
+            "ldp q22, q23, [x9], #32\n" \
+            "subs x10, x10, #1\n" \
+            "fsub v24.2d, v1.2d, v17.2d\n" \
+            "fsub v25.2d, v0.2d, v16.2d\n" \
+            "fmul v24.2d, v19.2d, v24.2d\n" \
+            "fmls v24.2d, v20.2d, v25.2d\n" \
+            "fcmge v26.2d, v1.2d, v17.2d\n" \
+            "fcmgt v27.2d, v18.2d, v1.2d\n" \
+            "fcmgt v28.2d, v24.2d, #0.0\n" \
+            "and v26.16b, v26.16b, v27.16b\n" \
+            "and v26.16b, v26.16b, v28.16b\n" \
+            "eor v6.16b, v6.16b, v26.16b\n" \
+            "fcmge v27.2d, v3.2d, v17.2d\n" \
+            "fcmge v28.2d, v18.2d, v4.2d\n" \
+            "fcmge v29.2d, v5.2d, v21.2d\n" \
+            "fcmge v30.2d, v22.2d, v2.2d\n" \
+            "fmul v24.2d, v24.2d, v24.2d\n" \
+            "fcmge v31.2d, v23.2d, v24.2d\n" \
+            "and v27.16b, v27.16b, v28.16b\n" \
+            "and v29.16b, v29.16b, v30.16b\n" \
+            "and v27.16b, v27.16b, v29.16b\n" \
+            "and v27.16b, v27.16b, v31.16b\n" \
+            "orr v7.16b, v7.16b, v27.16b\n" \
+            "b.ne 1b\n" \
+            "umov x9, v6.d[0]\n" \
+            "umov x10, v6.d[1]\n" \
+            "eor $0, x9, x10\n" \
+            "umov x9, v7.d[0]\n" \
+            "umov x10, v7.d[1]\n" \
+            "orr $1, x9, x10\n"
+                  : "=&r"(inside), "=&r"(on_b)
+                  : "w"(px), "w"(py), "w"(eps), "r"(ptr), "r"(iters)
+                  : "x9", "x10",
+                    "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+                    "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
+                    "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
+                    "cc", "memory"
+          )
+          {inside != 0_u64, on_b != 0_u64}
+        {% else %}
+          py_hi = py + EPS
+          py_lo = py - EPS
+          px_hi = px + EPS
+          px_lo = px - EPS
+          in0 = 0_u32
+          in1 = 0_u32
+          ob0 = 0_u32
+          ob1 = 0_u32
+          p = 0
+          while p < pairs
+            off = p << 4
+            ey0_0 = ptr[off + 2]
+            ey0_1 = ptr[off + 3]
+            ey1_0 = ptr[off + 4]
+            ey1_1 = ptr[off + 5]
+            c0 = ptr[off + 6] * (py - ey0_0) - ptr[off + 8] * (px - ptr[off + 0])
+            c1 = ptr[off + 7] * (py - ey0_1) - ptr[off + 9] * (px - ptr[off + 1])
+            in0 ^= ((py >= ey0_0) & (py < ey1_0) & (c0 > 0.0)) ? 1_u32 : 0_u32
+            in1 ^= ((py >= ey0_1) & (py < ey1_1) & (c1 > 0.0)) ? 1_u32 : 0_u32
+            ob0 |= ((py_hi >= ey0_0) & (py_lo <= ey1_0) & (px_hi >= ptr[off + 10]) & (px_lo <= ptr[off + 12]) & (c0 * c0 <= ptr[off + 14])) ? 1_u32 : 0_u32
+            ob1 |= ((py_hi >= ey0_1) & (py_lo <= ey1_1) & (px_hi >= ptr[off + 11]) & (px_lo <= ptr[off + 13]) & (c1 * c1 <= ptr[off + 15])) ? 1_u32 : 0_u32
+            p += 1
+          end
+          {(in0 ^ in1) != 0_u32, (ob0 | ob1) != 0_u32}
+        {% end %}
+      end
+    end
+
     # 2D Polygon with an exterior linear ring and zero or more interior hole rings.
     class Polygon < Geometry
       getter exterior : Array(Point)
-      getter holes : Array(Array(Point))
       getter bbox : BBox
-      protected getter hole_bboxes : Array(BBox)
-      protected getter ext_coords : Array(Float64)
-      protected getter hole_coords : Array(Array(Float64))
+      protected getter holes_storage : Array(Array(Point))?
+      @ext_edges : RingEdgeTable?
+      @hole_bboxes : Array(BBox)?
+      @hole_edges : Array(RingEdgeTable)?
 
-      def initialize(@exterior : Array(Point), @holes : Array(Array(Point)) = [] of Array(Point), @srid : Int32 = 0)
+      def initialize(@exterior : Array(Point), holes : Array(Array(Point))? = nil, @srid : Int32 = 0)
+        @ext_edges = nil
+        @hole_bboxes = nil
+        @hole_edges = nil
+
         if @exterior.empty?
-          raise ArgumentError.new("Empty Polygon cannot have holes") unless @holes.empty?
-          @ext_coords = [] of Float64
-          @hole_bboxes = [] of BBox
-          @hole_coords = [] of Array(Float64)
+          if holes && !holes.empty?
+            raise ArgumentError.new("Empty Polygon cannot have holes")
+          end
+          @holes_storage = nil
           @bbox = BBox.empty
           return
         end
 
         raise ArgumentError.new("Polygon exterior ring requires at least 3 points") if @exterior.size < 3
-        @ext_coords = pack_ring_coords(@exterior)
-        @hole_bboxes = Array(BBox).new(@holes.size)
-        @hole_coords = Array(Array(Float64)).new(@holes.size)
-        @holes.each do |hole|
-          raise ArgumentError.new("Polygon hole ring requires at least 3 points") if hole.size < 3
-          @hole_bboxes << compute_bbox(hole)
-          @hole_coords << pack_ring_coords(hole)
+        if holes && !holes.empty?
+          holes.each do |hole|
+            raise ArgumentError.new("Polygon hole ring requires at least 3 points") if hole.size < 3
+          end
+          @holes_storage = holes
+        else
+          @holes_storage = nil
         end
         @bbox = compute_bbox(@exterior)
       end
 
       def self.empty(srid : Int32 = 0) : Polygon
         new([] of Point, srid: srid)
+      end
+
+      def holes : Array(Array(Point))
+        @holes_storage ||= [] of Array(Point)
+      end
+
+      @[AlwaysInline]
+      protected def has_holes? : Bool
+        if hs = @holes_storage
+          !hs.empty?
+        else
+          false
+        end
+      end
+
+      @[AlwaysInline]
+      protected def ext_edge_table : RingEdgeTable
+        @ext_edges ||= RingEdgeTable.new(@exterior)
+      end
+
+      protected def hole_bboxes_and_tables : {Array(BBox), Array(RingEdgeTable)}
+        hb = @hole_bboxes
+        he = @hole_edges
+        if hb && he
+          return {hb, he}
+        end
+        hs = @holes_storage
+        if hs.nil? || hs.empty?
+          empty_b = [] of BBox
+          empty_e = [] of RingEdgeTable
+          @hole_bboxes = empty_b
+          @hole_edges = empty_e
+          return {empty_b, empty_e}
+        end
+        bboxes = Array(BBox).new(hs.size)
+        tables = Array(RingEdgeTable).new(hs.size)
+        hs.each do |hole|
+          bboxes << compute_bbox(hole)
+          tables << RingEdgeTable.new(hole)
+        end
+        @hole_bboxes = bboxes
+        @hole_edges = tables
+        {bboxes, tables}
       end
 
       def empty? : Bool
@@ -522,33 +779,24 @@ module Querious
         2
       end
 
-      private def pack_ring_coords(ring : Array(Point)) : Array(Float64)
-        n = ring.size
-        needs_close = ring[0].x != ring[n - 1].x || ring[0].y != ring[n - 1].y
-        total_pts = needs_close ? n + 1 : n
-        coords = Array(Float64).new(total_pts * 2)
-        ring.each do |pt|
-          coords << pt.x
-          coords << pt.y
-        end
-        if needs_close
-          coords << ring[0].x
-          coords << ring[0].y
-        end
-        coords
-      end
-
       private def compute_bbox(pts : Array(Point)) : BBox
-        min_x = pts[0].x
+        n = pts.size
+        ptr = pts.to_unsafe
+        p0 = ptr[0]
+        min_x = p0.x
         max_x = min_x
-        min_y = pts[0].y
+        min_y = p0.y
         max_y = min_y
-        (1...pts.size).each do |i|
-          p = pts[i]
-          min_x = p.x if p.x < min_x
-          max_x = p.x if p.x > max_x
-          min_y = p.y if p.y < min_y
-          max_y = p.y if p.y > max_y
+        i = 1
+        while i < n
+          p = ptr[i]
+          px = p.x
+          py = p.y
+          min_x = px if px < min_x
+          max_x = px if px > max_x
+          min_y = py if py < min_y
+          max_y = py if py > max_y
+          i += 1
         end
         BBox.new(min_x, min_y, max_x, max_y)
       end
@@ -558,9 +806,11 @@ module Querious
         String.build do |io|
           io << "POLYGON("
           Geometry.write_wkt_ring(io, @exterior)
-          @holes.each do |hole|
-            io << ", "
-            Geometry.write_wkt_ring(io, hole)
+          if hs = @holes_storage
+            hs.each do |hole|
+              io << ", "
+              Geometry.write_wkt_ring(io, hole)
+            end
           end
           io << ')'
         end
@@ -571,7 +821,15 @@ module Querious
       end
 
       def ==(other : Geometry) : Bool
-        other.is_a?(Polygon) && @exterior == other.exterior && @holes == other.holes
+        return false unless other.is_a?(Polygon)
+        return false unless @exterior == other.exterior
+        h1 = @holes_storage
+        h2 = other.holes_storage
+        e1 = h1.nil? || h1.empty?
+        e2 = h2.nil? || h2.empty?
+        return true if e1 && e2
+        return false if e1 || e2
+        h1.not_nil! == h2.not_nil!
       end
     end
 
@@ -792,10 +1050,18 @@ module Querious
     end
 
     # ------------------------------------------------------------------
-    # Recursive-Descent WKT / EWKT Parser
+    # Recursive-Descent WKT / EWKT Parser (zero-allocation byte scanner)
     # ------------------------------------------------------------------
     private struct WktParser
+      # Exact IEEE-754 powers of 10 from 10^0 to 10^22 (Clinger fast path).
+      private POW10_EXACT = StaticArray[
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10,
+        1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+      ]
+      private MAX_EXACT_MANTISSA = 9_007_199_254_740_991_u64
+
       def initialize(@src : String)
+        @ptr = @src.to_unsafe
         @pos = 0
         @len = @src.bytesize
       end
@@ -804,21 +1070,23 @@ module Querious
         skip_ws
         srid = 0
         # Optional PostGIS EWKT SRID prefix: "SRID=4326;POINT(1 2)"
-        if @pos + 5 <= @len
-          prefix = @src.byte_slice(@pos, 5).upcase
-          if prefix == "SRID="
-            @pos += 5
-            srid_start = @pos
-            if @pos < @len && (@src.byte_at(@pos) == '+'.ord.to_u8 || @src.byte_at(@pos) == '-'.ord.to_u8)
-              @pos += 1
-            end
-            while @pos < @len && @src.byte_at(@pos) >= '0'.ord.to_u8 && @src.byte_at(@pos) <= '9'.ord.to_u8
-              @pos += 1
-            end
-            srid_str = @src.byte_slice(srid_start, @pos - srid_start)
-            srid = srid_str.to_i32? || raise ArgumentError.new("Invalid SRID in EWKT: #{srid_str.inspect}")
-            expect(';')
+        if @pos + 5 <= @len &&
+           (@ptr[@pos] | 0x20_u8) == 's'.ord.to_u8 &&
+           (@ptr[@pos + 1] | 0x20_u8) == 'r'.ord.to_u8 &&
+           (@ptr[@pos + 2] | 0x20_u8) == 'i'.ord.to_u8 &&
+           (@ptr[@pos + 3] | 0x20_u8) == 'd'.ord.to_u8 &&
+           @ptr[@pos + 4] == '='.ord.to_u8
+          @pos += 5
+          srid_start = @pos
+          if @pos < @len && (@ptr[@pos] == '+'.ord.to_u8 || @ptr[@pos] == '-'.ord.to_u8)
+            @pos += 1
           end
+          while @pos < @len && @ptr[@pos] >= '0'.ord.to_u8 && @ptr[@pos] <= '9'.ord.to_u8
+            @pos += 1
+          end
+          srid_str = @src.byte_slice(srid_start, @pos - srid_start)
+          srid = srid_str.to_i32? || raise ArgumentError.new("Invalid SRID in EWKT: #{srid_str.inspect}")
+          expect(';')
         end
 
         geom = parse_geometry
@@ -832,36 +1100,86 @@ module Querious
 
       private def parse_geometry : Geometry
         skip_ws
-        kw = read_word.upcase
-        case kw
-        when "POINT"
-          parse_point
-        when "LINESTRING"
-          parse_linestring
-        when "POLYGON"
-          parse_polygon
-        when "MULTIPOINT"
-          parse_multipoint
-        when "MULTILINESTRING"
-          parse_multilinestring
-        when "MULTIPOLYGON"
-          parse_multipolygon
-        when "GEOMETRYCOLLECTION"
-          parse_geometry_collection
-        else
-          raise ArgumentError.new("Unsupported or invalid WKT geometry type: #{kw.inspect}")
+        start = @pos
+        ptr = @ptr
+        len = @len
+        pos = @pos
+        while pos < len
+          b = ptr[pos]
+          lo = b | 0x20_u8
+          break unless lo >= 'a'.ord.to_u8 && lo <= 'z'.ord.to_u8
+          pos += 1
         end
+        @pos = pos
+        wlen = pos - start
+        raise ArgumentError.new("Expected geometry keyword in WKT at byte #{pos}") if wlen == 0
+        wp = ptr + start
+
+        case wlen
+        when 5
+          if match_ascii_ci?(wp, "point")
+            return parse_point
+          end
+        when 7
+          if match_ascii_ci?(wp, "polygon")
+            return parse_polygon
+          end
+        when 10
+          if match_ascii_ci?(wp, "linestring")
+            return parse_linestring
+          elsif match_ascii_ci?(wp, "multipoint")
+            return parse_multipoint
+          end
+        when 12
+          if match_ascii_ci?(wp, "multipolygon")
+            return parse_multipolygon
+          end
+        when 15
+          if match_ascii_ci?(wp, "multilinestring")
+            return parse_multilinestring
+          end
+        when 18
+          if match_ascii_ci?(wp, "geometrycollection")
+            return parse_geometry_collection
+          end
+        end
+
+        kw = @src.byte_slice(start, wlen).upcase
+        raise ArgumentError.new("Unsupported or invalid WKT geometry type: #{kw.inspect}")
       end
 
+      @[AlwaysInline]
+      private def match_ascii_ci?(wp : Pointer(UInt8), lower_lit : String) : Bool
+        lp = lower_lit.to_unsafe
+        n = lower_lit.bytesize
+        i = 0
+        while i < n
+          return false unless (wp[i] | 0x20_u8) == lp[i]
+          i += 1
+        end
+        true
+      end
+
+      @[AlwaysInline]
       private def consume_empty? : Bool
         skip_ws
-        saved = @pos
-        if @pos < @len
-          b = @src.byte_at(@pos)
-          if (b >= 'A'.ord.to_u8 && b <= 'Z'.ord.to_u8) || (b >= 'a'.ord.to_u8 && b <= 'z'.ord.to_u8)
-            w = read_word.upcase
-            return true if w == "EMPTY"
-            @pos = saved
+        pos = @pos
+        if pos + 5 <= @len
+          ptr = @ptr
+          if (ptr[pos] | 0x20_u8) == 'e'.ord.to_u8 &&
+             (ptr[pos + 1] | 0x20_u8) == 'm'.ord.to_u8 &&
+             (ptr[pos + 2] | 0x20_u8) == 'p'.ord.to_u8 &&
+             (ptr[pos + 3] | 0x20_u8) == 't'.ord.to_u8 &&
+             (ptr[pos + 4] | 0x20_u8) == 'y'.ord.to_u8
+            if pos + 5 == @len
+              @pos = pos + 5
+              return true
+            end
+            nxt = ptr[pos + 5] | 0x20_u8
+            unless nxt >= 'a'.ord.to_u8 && nxt <= 'z'.ord.to_u8
+              @pos = pos + 5
+              return true
+            end
           end
         end
         false
@@ -888,21 +1206,25 @@ module Querious
 
       private def parse_polygon_body : Polygon
         expect('(')
-        rings = [] of Array(Point)
-        rings << parse_point_list
-        while consume_if(',')
-          rings << parse_point_list
+        exterior = parse_point_list
+        if consume_if(',')
+          holes = Array(Array(Point)).new(2)
+          holes << parse_point_list
+          while consume_if(',')
+            holes << parse_point_list
+          end
+          expect(')')
+          Polygon.new(exterior, holes)
+        else
+          expect(')')
+          Polygon.new(exterior)
         end
-        expect(')')
-        exterior = rings[0]
-        holes = rings.size > 1 ? rings[1..] : [] of Array(Point)
-        Polygon.new(exterior, holes)
       end
 
       private def parse_multipoint : MultiPoint
         return MultiPoint.empty if consume_empty?
         expect('(')
-        pts = [] of Point
+        pts = Array(Point).new(4)
         loop do
           skip_ws
           if consume_empty?
@@ -965,7 +1287,7 @@ module Querious
 
       private def parse_point_list : Array(Point)
         expect('(')
-        pts = [] of Point
+        pts = Array(Point).new(5)
         pts << parse_coord_pair
         while consume_if(',')
           pts << parse_coord_pair
@@ -974,32 +1296,40 @@ module Querious
         pts
       end
 
+      @[AlwaysInline]
       private def parse_coord_pair : Point
         x = read_number
         y = read_number
         Point.new(x, y)
       end
 
+      @[AlwaysInline]
       private def skip_ws : Nil
-        while @pos < @len
-          b = @src.byte_at(@pos)
+        ptr = @ptr
+        len = @len
+        pos = @pos
+        while pos < len
+          b = ptr[pos]
           break unless b == ' '.ord.to_u8 || b == '\t'.ord.to_u8 || b == '\n'.ord.to_u8 || b == '\r'.ord.to_u8
-          @pos += 1
+          pos += 1
         end
+        @pos = pos
       end
 
+      @[AlwaysInline]
       private def expect(ch : Char) : Nil
         skip_ws
-        if @pos >= @len || @src.byte_at(@pos) != ch.ord.to_u8
-          found = @pos < @len ? @src.byte_at(@pos).chr.inspect : "EOF"
+        if @pos >= @len || @ptr[@pos] != ch.ord.to_u8
+          found = @pos < @len ? @ptr[@pos].chr.inspect : "EOF"
           raise ArgumentError.new("Expected #{ch.inspect} in WKT at byte #{@pos}, got #{found}")
         end
         @pos += 1
       end
 
+      @[AlwaysInline]
       private def consume_if(ch : Char) : Bool
         skip_ws
-        if @pos < @len && @src.byte_at(@pos) == ch.ord.to_u8
+        if @pos < @len && @ptr[@pos] == ch.ord.to_u8
           @pos += 1
           true
         else
@@ -1007,49 +1337,98 @@ module Querious
         end
       end
 
-      private def read_word : String
-        skip_ws
-        start = @pos
-        while @pos < @len
-          b = @src.byte_at(@pos)
-          break unless (b >= 'A'.ord.to_u8 && b <= 'Z'.ord.to_u8) || (b >= 'a'.ord.to_u8 && b <= 'z'.ord.to_u8)
-          @pos += 1
-        end
-        raise ArgumentError.new("Expected geometry keyword in WKT at byte #{@pos}") if @pos == start
-        @src.byte_slice(start, @pos - start)
-      end
-
       private def read_number : Float64
         skip_ws
-        start = @pos
-        if @pos < @len && (@src.byte_at(@pos) == '+'.ord.to_u8 || @src.byte_at(@pos) == '-'.ord.to_u8)
-          @pos += 1
-        end
-        has_digits = false
-        while @pos < @len && @src.byte_at(@pos) >= '0'.ord.to_u8 && @src.byte_at(@pos) <= '9'.ord.to_u8
-          has_digits = true
-          @pos += 1
-        end
-        if @pos < @len && @src.byte_at(@pos) == '.'.ord.to_u8
-          @pos += 1
-          while @pos < @len && @src.byte_at(@pos) >= '0'.ord.to_u8 && @src.byte_at(@pos) <= '9'.ord.to_u8
-            has_digits = true
-            @pos += 1
+        ptr = @ptr
+        len = @len
+        pos = @pos
+        start = pos
+
+        neg = false
+        if pos < len
+          b0 = ptr[pos]
+          if b0 == '-'.ord.to_u8
+            neg = true
+            pos += 1
+          elsif b0 == '+'.ord.to_u8
+            pos += 1
           end
         end
-        raise ArgumentError.new("Expected number in WKT at byte #{start}") unless has_digits
-        if @pos < @len && (@src.byte_at(@pos) == 'e'.ord.to_u8 || @src.byte_at(@pos) == 'E'.ord.to_u8)
-          @pos += 1
-          if @pos < @len && (@src.byte_at(@pos) == '+'.ord.to_u8 || @src.byte_at(@pos) == '-'.ord.to_u8)
-            @pos += 1
-          end
-          exp_start = @pos
-          while @pos < @len && @src.byte_at(@pos) >= '0'.ord.to_u8 && @src.byte_at(@pos) <= '9'.ord.to_u8
-            @pos += 1
-          end
-          raise ArgumentError.new("Invalid exponent in WKT at byte #{start}") if @pos == exp_start
+
+        int_start = pos
+        mant = 0_u64
+        while pos < len
+          d = ptr[pos] &- '0'.ord.to_u8
+          break if d > 9_u8
+          mant = mant &* 10_u64 &+ d.to_u64
+          pos += 1
         end
-        slice = @src.byte_slice(start, @pos - start)
+        int_digits = pos - int_start
+
+        frac_digits = 0
+        if pos < len && ptr[pos] == '.'.ord.to_u8
+          pos += 1
+          frac_start = pos
+          while pos < len
+            d = ptr[pos] &- '0'.ord.to_u8
+            break if d > 9_u8
+            mant = mant &* 10_u64 &+ d.to_u64
+            pos += 1
+          end
+          frac_digits = pos - frac_start
+        end
+
+        total_digits = int_digits + frac_digits
+        raise ArgumentError.new("Expected number in WKT at byte #{start}") if total_digits == 0
+
+        exp_part = 0
+        exp_overflow = false
+        if pos < len && (ptr[pos] == 'e'.ord.to_u8 || ptr[pos] == 'E'.ord.to_u8)
+          pos += 1
+          exp_neg = false
+          if pos < len
+            eb = ptr[pos]
+            if eb == '-'.ord.to_u8
+              exp_neg = true
+              pos += 1
+            elsif eb == '+'.ord.to_u8
+              pos += 1
+            end
+          end
+          exp_start = pos
+          exp_abs = 0
+          while pos < len
+            d = ptr[pos] &- '0'.ord.to_u8
+            break if d > 9_u8
+            if exp_abs < 10_000
+              exp_abs = exp_abs * 10 + d.to_i32
+            else
+              exp_overflow = true
+            end
+            pos += 1
+          end
+          raise ArgumentError.new("Invalid exponent in WKT at byte #{start}") if pos == exp_start
+          exp_part = exp_neg ? -exp_abs : exp_abs
+        end
+
+        @pos = pos
+
+        if total_digits <= 15 && !exp_overflow
+          return neg ? -0.0 : 0.0 if mant == 0_u64
+          exp10 = exp_part - frac_digits
+          if exp10 == 0
+            val = mant.to_f64
+            return neg ? -val : val
+          elsif exp10 > 0 && exp10 <= 22
+            val = mant.to_f64 * POW10_EXACT.unsafe_fetch(exp10)
+            return neg ? -val : val
+          elsif exp10 < 0 && exp10 >= -22
+            val = mant.to_f64 / POW10_EXACT.unsafe_fetch(-exp10)
+            return neg ? -val : val
+          end
+        end
+
+        slice = @src.byte_slice(start, pos - start)
         slice.to_f64? || raise ArgumentError.new("Invalid number #{slice.inspect} in WKT")
       end
     end
@@ -1122,20 +1501,19 @@ module Querious
       return false if px < bb.min_x - EPS || px > bb.max_x + EPS ||
                       py < bb.min_y - EPS || py > bb.max_y + EPS
 
-      inside_ext, on_ext = ring_coords_point_status(poly.ext_coords, px, py)
+      inside_ext, on_ext = poly.ext_edge_table.point_status(px, py)
       return false unless inside_ext || on_ext
       return true if on_ext
 
-      h_coords = poly.hole_coords
-      h_count = h_coords.size
-      if h_count > 0
-        hb = poly.hole_bboxes
+      if poly.has_holes?
+        hb, h_tables = poly.hole_bboxes_and_tables
+        h_count = h_tables.size
         i = 0
         while i < h_count
           hbb = hb.unsafe_fetch(i)
           if px >= hbb.min_x - EPS && px <= hbb.max_x + EPS &&
              py >= hbb.min_y - EPS && py <= hbb.max_y + EPS
-            inside_hole, on_hole = ring_coords_point_status(h_coords.unsafe_fetch(i), px, py)
+            inside_hole, on_hole = h_tables.unsafe_fetch(i).point_status(px, py)
             return false if inside_hole && !on_hole
           end
           i += 1
@@ -1152,22 +1530,21 @@ module Querious
       px = pt.x
       py = pt.y
       bb = poly.bbox
-      return false if px < bb.min_x - EPS || px > bb.max_x + EPS ||
-                      py < bb.min_y - EPS || py > bb.max_y + EPS
+      return false if px <= bb.min_x || px >= bb.max_x ||
+                      py <= bb.min_y || py >= bb.max_y
 
-      inside_ext, on_ext = ring_coords_point_status(poly.ext_coords, px, py)
+      inside_ext, on_ext = poly.ext_edge_table.point_status(px, py)
       return false if on_ext || !inside_ext
 
-      h_coords = poly.hole_coords
-      h_count = h_coords.size
-      if h_count > 0
-        hb = poly.hole_bboxes
+      if poly.has_holes?
+        hb, h_tables = poly.hole_bboxes_and_tables
+        h_count = h_tables.size
         i = 0
         while i < h_count
           hbb = hb.unsafe_fetch(i)
           if px >= hbb.min_x - EPS && px <= hbb.max_x + EPS &&
              py >= hbb.min_y - EPS && py <= hbb.max_y + EPS
-            inside_hole, on_hole = ring_coords_point_status(h_coords.unsafe_fetch(i), px, py)
+            inside_hole, on_hole = h_tables.unsafe_fetch(i).point_status(px, py)
             return false if inside_hole || on_hole
           end
           i += 1
@@ -1865,8 +2242,9 @@ module Querious
       !points_equal?(pt, line.points.first) && !points_equal?(pt, line.points.last)
     end
 
+    # Exact fallback for rings containing degenerate zero-length edges (`len_sq <= EPS_SQ`).
     # Returns `{strictly_inside_by_ray_cast, on_boundary}` for a pre-closed flat `[x0, y0, x1, y1, ...]` ring.
-    private def self.ring_coords_point_status(coords : Array(Float64), px : Float64, py : Float64) : {Bool, Bool}
+    protected def self.ring_coords_point_status_exact(coords : Array(Float64), px : Float64, py : Float64) : {Bool, Bool}
       len = coords.size
       return {false, false} if len < 4
       ptr = coords.to_unsafe
