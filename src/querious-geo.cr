@@ -1,3 +1,4 @@
+require "geo"
 require "querious-engine"
 require "./querious/geo/geometry"
 require "./querious/geo/wkb"

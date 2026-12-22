@@ -52,11 +52,11 @@ describe "Querious::Geo" do
       pt.x.should be_close(-74.006, 1e-9)
       pt.y.should be_close(40.7128, 1e-9)
 
-      expect_raises(ArgumentError) { Geometry.from_wkt("POINT(1)") }
-      expect_raises(ArgumentError) { Geometry.from_wkt("POINT(1 2) extra") }
-      expect_raises(ArgumentError) { Geometry.from_wkt("INVALIDGEOM((1 2))") }
-      expect_raises(ArgumentError) { Geometry.from_geojson("not json") }
-      expect_raises(ArgumentError) { Geometry.from_geojson(%({"type":"Unknown","coordinates":[1,2]})) }
+      expect_raises(WKTError) { Geometry.from_wkt("POINT(1)") }
+      expect_raises(WKTError) { Geometry.from_wkt("POINT(1 2) extra") }
+      expect_raises(WKTError) { Geometry.from_wkt("INVALIDGEOM((1 2))") }
+      expect_raises(GeoJSONError) { Geometry.from_geojson("not json") }
+      expect_raises(GeoJSONError) { Geometry.from_geojson(%({"type":"Unknown","coordinates":[1,2]})) }
     end
   end
 
@@ -175,11 +175,11 @@ describe "Querious::Geo" do
         (dlon - lon).abs.should be < 1e-4
       end
 
-      expect_raises(ArgumentError) { Geohash.encode(95.0, 0.0) }
-      expect_raises(ArgumentError) { Geohash.encode(0.0, 181.0) }
-      expect_raises(ArgumentError) { Geohash.encode(0.0, 0.0, 0) }
-      expect_raises(ArgumentError) { Geohash.decode("") }
-      expect_raises(ArgumentError) { Geohash.decode("invalid!") }
+      expect_raises(GeohashError) { Geohash.encode(95.0, 0.0) }
+      expect_raises(GeohashError) { Geohash.encode(0.0, 181.0) }
+      expect_raises(GeohashError) { Geohash.encode(0.0, 0.0, 0) }
+      expect_raises(GeohashError) { Geohash.decode("") }
+      expect_raises(GeohashError) { Geohash.decode("invalid!") }
     end
   end
 
@@ -543,14 +543,14 @@ describe "Querious::Geo" do
       decoded_ewkb.srid.should eq(4326)
 
       # Truncated / corrupt WKB rejected cleanly without OOM
-      expect_raises(ArgumentError) { Geometry.from_wkb(Bytes[1_u8, 1_u8, 0_u8]) }
-      expect_raises(ArgumentError) { Geometry.from_wkb(Bytes[9_u8, 1_u8, 0_u8, 0_u8, 0_u8]) }
+      expect_raises(WKBError) { Geometry.from_wkb(Bytes[1_u8, 1_u8, 0_u8]) }
+      expect_raises(WKBError) { Geometry.from_wkb(Bytes[9_u8, 1_u8, 0_u8, 0_u8, 0_u8]) }
       # Huge element count exceeding remaining bytes rejected
       bad_count = IO::Memory.new
       bad_count.write_byte(1_u8)
       bad_count.write_bytes(2_u32, IO::ByteFormat::LittleEndian) # LineString
       bad_count.write_bytes(100_000_000_u32, IO::ByteFormat::LittleEndian)
-      expect_raises(ArgumentError) { Geometry.from_wkb(bad_count.to_slice) }
+      expect_raises(WKBError) { Geometry.from_wkb(bad_count.to_slice) }
     end
 
     it "evaluates concave polygon and hole containment accurately (no false positives)" do

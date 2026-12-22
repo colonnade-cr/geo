@@ -24,7 +24,7 @@ module Querious
         end
         geom = begin
           Geometry.from_wkt(wkt)
-        rescue ArgumentError
+        rescue ArgumentError | ::Geo::Error
           nil
         end
         @last_wkt = wkt
@@ -117,7 +117,7 @@ module Querious
       raw = str.hexbytes?
       return nil unless raw
       Geometry.from_wkb(raw)
-    rescue ArgumentError
+    rescue ArgumentError | ::Geo::Error
       nil
     end
 
@@ -606,7 +606,7 @@ module Querious
             end
             geom = begin
               Geometry.from_geojson(gj)
-            rescue ArgumentError
+            rescue ArgumentError | ::Geo::Error
               nil
             end
             if geom
@@ -688,7 +688,7 @@ module Querious
             lat = read_float64(args[0], i)
             lon = read_float64(args[1], i)
             prec = args.size == 3 ? read_int64(args[2], i) : 9_i64
-            if lat.nil? || lon.nil? || prec.nil? || prec < 1 || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0
+            if lat.nil? || lon.nil? || prec.nil? || prec < 1 || lat.nan? || lon.nan? || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0
               builder.append_null
             else
               builder.append(Geohash.encode(lat, lon, prec.to_i32))
