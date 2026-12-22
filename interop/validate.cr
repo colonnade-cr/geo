@@ -86,16 +86,16 @@ def extract_f64_col(session : Querious::Session, sql : String) : Array(Float64?)
   out
 end
 
-def read_f64_cell(col : Querious::Columnar::ColumnArray, row : Int32) : Float64?
-  if col.is_a?(Querious::Columnar::ConstantArray)
+def read_f64_cell(col : Arrow::ColumnArray, row : Int32) : Float64?
+  if col.is_a?(Arrow::ConstantArray)
     return read_f64_cell(col.value, 0)
   end
   return nil if col.null?(row)
   case col
-  when Querious::Columnar::Float64Array then col.raw_value(row)
-  when Querious::Columnar::Float32Array then col.raw_value(row).to_f64
-  when Querious::Columnar::Int64Array   then col.raw_value(row).to_f64
-  when Querious::Columnar::Int32Array   then col.raw_value(row).to_f64
+  when Arrow::Float64Array then col.raw_value(row)
+  when Arrow::Float32Array then col.raw_value(row).to_f64
+  when Arrow::Int64Array   then col.raw_value(row).to_f64
+  when Arrow::Int32Array   then col.raw_value(row).to_f64
   else                                       raise "Expected numeric column, got #{col.class}"
   end
 end
@@ -124,12 +124,12 @@ def extract_bool_col(session : Querious::Session, sql : String) : Array(Bool?)
   out
 end
 
-def read_bool_cell(col : Querious::Columnar::ColumnArray, row : Int32) : Bool?
-  if col.is_a?(Querious::Columnar::ConstantArray)
+def read_bool_cell(col : Arrow::ColumnArray, row : Int32) : Bool?
+  if col.is_a?(Arrow::ConstantArray)
     return read_bool_cell(col.value, 0)
   end
   return nil if col.null?(row)
-  col.as(Querious::Columnar::BooleanArray).raw_value(row)
+  col.as(Arrow::BooleanArray).raw_value(row)
 end
 
 def extract_str_col(session : Querious::Session, sql : String) : Array(String?)
@@ -156,12 +156,12 @@ def extract_str_col(session : Querious::Session, sql : String) : Array(String?)
   out
 end
 
-def read_str_cell(col : Querious::Columnar::ColumnArray, row : Int32) : String?
-  if col.is_a?(Querious::Columnar::ConstantArray)
+def read_str_cell(col : Arrow::ColumnArray, row : Int32) : String?
+  if col.is_a?(Arrow::ConstantArray)
     return read_str_cell(col.value, 0)
   end
   return nil if col.null?(row)
-  String.new(col.as(Querious::Columnar::Utf8ViewArray).raw_bytes(row))
+  String.new(col.as(Arrow::Utf8ViewArray).raw_bytes(row))
 end
 
 def extract_bytes_col(session : Querious::Session, sql : String) : Array(Bytes?)
@@ -188,12 +188,12 @@ def extract_bytes_col(session : Querious::Session, sql : String) : Array(Bytes?)
   out
 end
 
-def read_bytes_cell(col : Querious::Columnar::ColumnArray, row : Int32) : Bytes?
-  if col.is_a?(Querious::Columnar::ConstantArray)
+def read_bytes_cell(col : Arrow::ColumnArray, row : Int32) : Bytes?
+  if col.is_a?(Arrow::ConstantArray)
     return read_bytes_cell(col.value, 0)
   end
   return nil if col.null?(row)
-  col.as(Querious::Columnar::Utf8ViewArray).raw_bytes(row).dup
+  col.as(Arrow::Utf8ViewArray).raw_bytes(row).dup
 end
 
 def extract_i64_col(session : Querious::Session, sql : String) : Array(Int64?)
@@ -220,28 +220,28 @@ def extract_i64_col(session : Querious::Session, sql : String) : Array(Int64?)
   out
 end
 
-def read_i64_cell(col : Querious::Columnar::ColumnArray, row : Int32) : Int64?
-  if col.is_a?(Querious::Columnar::ConstantArray)
+def read_i64_cell(col : Arrow::ColumnArray, row : Int32) : Int64?
+  if col.is_a?(Arrow::ConstantArray)
     return read_i64_cell(col.value, 0)
   end
   return nil if col.null?(row)
-  col.as(Querious::Columnar::Int64Array).raw_value(row)
+  col.as(Arrow::Int64Array).raw_value(row)
 end
 
-def build_i64_array(vals : Array(Int64?), pool : Querious::Columnar::MemoryPool) : Querious::Columnar::ColumnArray
-  b = Querious::Columnar::PrimitiveArrayBuilder(Int64).new(vals.size, pool: pool)
+def build_i64_array(vals : Array(Int64?), pool : Arrow::MemoryPool) : Arrow::ColumnArray
+  b = Arrow::PrimitiveArrayBuilder(Int64).new(vals.size, pool: pool)
   vals.each { |v| v.nil? ? b.append_null : b.append(v) }
   b.finish
 end
 
-def build_f64_array(vals : Array(Float64?), pool : Querious::Columnar::MemoryPool) : Querious::Columnar::ColumnArray
-  b = Querious::Columnar::PrimitiveArrayBuilder(Float64).new(vals.size, pool: pool)
+def build_f64_array(vals : Array(Float64?), pool : Arrow::MemoryPool) : Arrow::ColumnArray
+  b = Arrow::PrimitiveArrayBuilder(Float64).new(vals.size, pool: pool)
   vals.each { |v| v.nil? ? b.append_null : b.append(v) }
   b.finish
 end
 
-def build_str_array(vals : Array(String?), pool : Querious::Columnar::MemoryPool) : Querious::Columnar::ColumnArray
-  b = Querious::Columnar::Utf8ViewArrayBuilder.new(vals.size, pool: pool)
+def build_str_array(vals : Array(String?), pool : Arrow::MemoryPool) : Arrow::ColumnArray
+  b = Arrow::Utf8ViewArrayBuilder.new(vals.size, pool: pool)
   vals.each { |v| v.nil? ? b.append_null : b.append(v) }
   b.finish
 end
@@ -310,7 +310,7 @@ work_dir = File.tempname("querious_geo_interop")
 Dir.mkdir_p(work_dir)
 db_path = File.join(work_dir, "geo.duckdb")
 
-pool = Querious::Columnar::MemoryPool.new
+pool = Arrow::MemoryPool.new
 failures = [] of String
 checks = 0
 
@@ -397,16 +397,16 @@ begin
   session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
   session.register_geo_functions
 
-  geoms_schema = Querious::Columnar::Schema.new([
-    Querious::Columnar::Field.new("id", Querious::Columnar::DataType.int64),
-    Querious::Columnar::Field.new("name", Querious::Columnar::DataType.utf8_view),
-    Querious::Columnar::Field.new("wkt", Querious::Columnar::DataType.utf8_view, nullable: true),
-    Querious::Columnar::Field.new("x", Querious::Columnar::DataType.float64, nullable: true),
-    Querious::Columnar::Field.new("y", Querious::Columnar::DataType.float64, nullable: true),
-    Querious::Columnar::Field.new("lat", Querious::Columnar::DataType.float64, nullable: true),
-    Querious::Columnar::Field.new("lon", Querious::Columnar::DataType.float64, nullable: true),
+  geoms_schema = Arrow::Schema.new([
+    Arrow::Field.new("id", Arrow::DataType.int64),
+    Arrow::Field.new("name", Arrow::DataType.utf8_view),
+    Arrow::Field.new("wkt", Arrow::DataType.utf8_view, nullable: true),
+    Arrow::Field.new("x", Arrow::DataType.float64, nullable: true),
+    Arrow::Field.new("y", Arrow::DataType.float64, nullable: true),
+    Arrow::Field.new("lat", Arrow::DataType.float64, nullable: true),
+    Arrow::Field.new("lon", Arrow::DataType.float64, nullable: true),
   ])
-  geoms_batch = Querious::Columnar::RecordBatch.new(geoms_schema, [
+  geoms_batch = Arrow::RecordBatch.new(geoms_schema, [
     build_i64_array(geom_rows.map { |r| r[0].as(Int64?) }, pool),
     build_str_array(geom_rows.map { |r| r[1].as(String?) }, pool),
     build_str_array(geom_rows.map { |r| r[2] }, pool),
@@ -414,49 +414,49 @@ begin
     build_f64_array(geom_rows.map { |r| r[4] }, pool),
     build_f64_array(geom_rows.map { |r| r[5] }, pool),
     build_f64_array(geom_rows.map { |r| r[6] }, pool),
-  ] of Querious::Columnar::ColumnArray, geom_rows.size)
+  ] of Arrow::ColumnArray, geom_rows.size)
   geoms_tbl = session.register_batches("geoms", geoms_schema, [geoms_batch])
 
-  pairs_schema = Querious::Columnar::Schema.new([
-    Querious::Columnar::Field.new("id", Querious::Columnar::DataType.int64),
-    Querious::Columnar::Field.new("label", Querious::Columnar::DataType.utf8_view),
-    Querious::Columnar::Field.new("g1", Querious::Columnar::DataType.utf8_view, nullable: true),
-    Querious::Columnar::Field.new("g2", Querious::Columnar::DataType.utf8_view, nullable: true),
-    Querious::Columnar::Field.new("dist_tol", Querious::Columnar::DataType.float64),
+  pairs_schema = Arrow::Schema.new([
+    Arrow::Field.new("id", Arrow::DataType.int64),
+    Arrow::Field.new("label", Arrow::DataType.utf8_view),
+    Arrow::Field.new("g1", Arrow::DataType.utf8_view, nullable: true),
+    Arrow::Field.new("g2", Arrow::DataType.utf8_view, nullable: true),
+    Arrow::Field.new("dist_tol", Arrow::DataType.float64),
   ])
-  pairs_batch = Querious::Columnar::RecordBatch.new(pairs_schema, [
+  pairs_batch = Arrow::RecordBatch.new(pairs_schema, [
     build_i64_array(pair_rows.map { |r| r[0].as(Int64?) }, pool),
     build_str_array(pair_rows.map { |r| r[1].as(String?) }, pool),
     build_str_array(pair_rows.map { |r| r[2] }, pool),
     build_str_array(pair_rows.map { |r| r[3] }, pool),
     build_f64_array(pair_rows.map { |r| r[4].as(Float64?) }, pool),
-  ] of Querious::Columnar::ColumnArray, pair_rows.size)
+  ] of Arrow::ColumnArray, pair_rows.size)
   pairs_tbl = session.register_batches("pairs", pairs_schema, [pairs_batch])
 
-  spheres_schema = Querious::Columnar::Schema.new([
-    Querious::Columnar::Field.new("id", Querious::Columnar::DataType.int64),
-    Querious::Columnar::Field.new("label", Querious::Columnar::DataType.utf8_view),
-    Querious::Columnar::Field.new("p1", Querious::Columnar::DataType.utf8_view, nullable: true),
-    Querious::Columnar::Field.new("p2", Querious::Columnar::DataType.utf8_view, nullable: true),
+  spheres_schema = Arrow::Schema.new([
+    Arrow::Field.new("id", Arrow::DataType.int64),
+    Arrow::Field.new("label", Arrow::DataType.utf8_view),
+    Arrow::Field.new("p1", Arrow::DataType.utf8_view, nullable: true),
+    Arrow::Field.new("p2", Arrow::DataType.utf8_view, nullable: true),
   ])
-  spheres_batch = Querious::Columnar::RecordBatch.new(spheres_schema, [
+  spheres_batch = Arrow::RecordBatch.new(spheres_schema, [
     build_i64_array(sphere_rows.map { |r| r[0].as(Int64?) }, pool),
     build_str_array(sphere_rows.map { |r| r[1].as(String?) }, pool),
     build_str_array(sphere_rows.map { |r| r[2] }, pool),
     build_str_array(sphere_rows.map { |r| r[3] }, pool),
-  ] of Querious::Columnar::ColumnArray, sphere_rows.size)
+  ] of Arrow::ColumnArray, sphere_rows.size)
   spheres_tbl = session.register_batches("spheres", spheres_schema, [spheres_batch])
 
-  simplifies_schema = Querious::Columnar::Schema.new([
-    Querious::Columnar::Field.new("id", Querious::Columnar::DataType.int64),
-    Querious::Columnar::Field.new("wkt", Querious::Columnar::DataType.utf8_view, nullable: true),
-    Querious::Columnar::Field.new("tol", Querious::Columnar::DataType.float64),
+  simplifies_schema = Arrow::Schema.new([
+    Arrow::Field.new("id", Arrow::DataType.int64),
+    Arrow::Field.new("wkt", Arrow::DataType.utf8_view, nullable: true),
+    Arrow::Field.new("tol", Arrow::DataType.float64),
   ])
-  simplifies_batch = Querious::Columnar::RecordBatch.new(simplifies_schema, [
+  simplifies_batch = Arrow::RecordBatch.new(simplifies_schema, [
     build_i64_array(simplify_rows.map { |r| r[0].as(Int64?) }, pool),
     build_str_array(simplify_rows.map { |r| r[1] }, pool),
     build_f64_array(simplify_rows.map { |r| r[2].as(Float64?) }, pool),
-  ] of Querious::Columnar::ColumnArray, simplify_rows.size)
+  ] of Arrow::ColumnArray, simplify_rows.size)
   simplifies_tbl = session.register_batches("simplifies", simplifies_schema, [simplifies_batch])
 
   begin

@@ -37,67 +37,67 @@ module Querious
     # ------------------------------------------------------------------
     # Column Element Helpers (handles dense arrays and ConstantArray)
     # ------------------------------------------------------------------
-    private def self.read_string(arr : Columnar::ColumnArray, row : Int32) : String?
-      if arr.is_a?(Columnar::ConstantArray)
+    private def self.read_string(arr : Arrow::ColumnArray, row : Int32) : String?
+      if arr.is_a?(Arrow::ConstantArray)
         return read_string(arr.value, 0)
       end
       return nil if arr.null?(row)
       case arr
-      when Columnar::Utf8ViewArray
+      when Arrow::Utf8ViewArray
         String.new(arr.raw_bytes(row))
       else
         raise TypeError.new("Expected Utf8ViewArray, got #{arr.data_type}")
       end
     end
 
-    private def self.read_raw_bytes(arr : Columnar::ColumnArray, row : Int32) : Bytes?
-      if arr.is_a?(Columnar::ConstantArray)
+    private def self.read_raw_bytes(arr : Arrow::ColumnArray, row : Int32) : Bytes?
+      if arr.is_a?(Arrow::ConstantArray)
         return read_raw_bytes(arr.value, 0)
       end
       return nil if arr.null?(row)
       case arr
-      when Columnar::Utf8ViewArray
+      when Arrow::Utf8ViewArray
         arr.raw_bytes(row)
       else
         raise TypeError.new("Expected Utf8ViewArray, got #{arr.data_type}")
       end
     end
 
-    private def self.read_float64(arr : Columnar::ColumnArray, row : Int32) : Float64?
-      if arr.is_a?(Columnar::ConstantArray)
+    private def self.read_float64(arr : Arrow::ColumnArray, row : Int32) : Float64?
+      if arr.is_a?(Arrow::ConstantArray)
         return read_float64(arr.value, 0)
       end
       return nil if arr.null?(row)
       case arr
-      when Columnar::Float64Array then arr.raw_value(row)
-      when Columnar::Float32Array then arr.raw_value(row).to_f64
-      when Columnar::Int64Array   then arr.raw_value(row).to_f64
-      when Columnar::Int32Array   then arr.raw_value(row).to_f64
-      when Columnar::Int16Array   then arr.raw_value(row).to_f64
-      when Columnar::Int8Array    then arr.raw_value(row).to_f64
-      when Columnar::UInt64Array  then arr.raw_value(row).to_f64
-      when Columnar::UInt32Array  then arr.raw_value(row).to_f64
-      when Columnar::UInt16Array  then arr.raw_value(row).to_f64
-      when Columnar::UInt8Array   then arr.raw_value(row).to_f64
+      when Arrow::Float64Array then arr.raw_value(row)
+      when Arrow::Float32Array then arr.raw_value(row).to_f64
+      when Arrow::Int64Array   then arr.raw_value(row).to_f64
+      when Arrow::Int32Array   then arr.raw_value(row).to_f64
+      when Arrow::Int16Array   then arr.raw_value(row).to_f64
+      when Arrow::Int8Array    then arr.raw_value(row).to_f64
+      when Arrow::UInt64Array  then arr.raw_value(row).to_f64
+      when Arrow::UInt32Array  then arr.raw_value(row).to_f64
+      when Arrow::UInt16Array  then arr.raw_value(row).to_f64
+      when Arrow::UInt8Array   then arr.raw_value(row).to_f64
       else
         raise TypeError.new("Expected numeric array, got #{arr.data_type}")
       end
     end
 
-    private def self.read_int64(arr : Columnar::ColumnArray, row : Int32) : Int64?
-      if arr.is_a?(Columnar::ConstantArray)
+    private def self.read_int64(arr : Arrow::ColumnArray, row : Int32) : Int64?
+      if arr.is_a?(Arrow::ConstantArray)
         return read_int64(arr.value, 0)
       end
       return nil if arr.null?(row)
       case arr
-      when Columnar::Int64Array  then arr.raw_value(row)
-      when Columnar::Int32Array  then arr.raw_value(row).to_i64
-      when Columnar::Int16Array  then arr.raw_value(row).to_i64
-      when Columnar::Int8Array   then arr.raw_value(row).to_i64
-      when Columnar::UInt64Array then arr.raw_value(row).to_i64
-      when Columnar::UInt32Array then arr.raw_value(row).to_i64
-      when Columnar::UInt16Array then arr.raw_value(row).to_i64
-      when Columnar::UInt8Array  then arr.raw_value(row).to_i64
+      when Arrow::Int64Array  then arr.raw_value(row)
+      when Arrow::Int32Array  then arr.raw_value(row).to_i64
+      when Arrow::Int16Array  then arr.raw_value(row).to_i64
+      when Arrow::Int8Array   then arr.raw_value(row).to_i64
+      when Arrow::UInt64Array then arr.raw_value(row).to_i64
+      when Arrow::UInt32Array then arr.raw_value(row).to_i64
+      when Arrow::UInt16Array then arr.raw_value(row).to_i64
+      when Arrow::UInt8Array  then arr.raw_value(row).to_i64
       else
         raise TypeError.new("Expected integer array, got #{arr.data_type}")
       end
@@ -124,13 +124,13 @@ module Querious
     # Helper to construct a nullable `BooleanArray` with deterministic pool cleanup on error.
     private def self.build_boolean_array(
       len : Int32,
-      pool : Columnar::MemoryPool,
+      pool : Arrow::MemoryPool,
       &block : Int32 -> Bool?
-    ) : Columnar::BooleanArray
-      words = Columnar::ValidityBitmap.words_for_bits(len)
-      val_buf = Columnar::AlignedBuffer.allocate(words * 8, pool: pool, zero: true)
+    ) : Arrow::BooleanArray
+      words = Arrow::ValidityBitmap.words_for_bits(len)
+      val_buf = Arrow::AlignedBuffer.allocate(words * 8, pool: pool, zero: true)
       val_ptr = val_buf.data_ptr
-      vb = Columnar::ValidityBitmapBuilder.new(len, pool: pool)
+      vb = Arrow::ValidityBitmapBuilder.new(len, pool: pool)
       begin
         len.times do |i|
           res = yield i
@@ -141,7 +141,7 @@ module Querious
             vb.append(true)
           end
         end
-        Columnar::BooleanArray.new(Columnar::ValidityBitmap.new(val_buf, 0, len), vb.finish, len)
+        Arrow::BooleanArray.new(Arrow::ValidityBitmap.new(val_buf, 0, len), vb.finish, len)
       rescue ex
         val_buf.release
         vb.release
@@ -154,7 +154,7 @@ module Querious
       name : String,
       &op : Geometry, Geometry -> Bool
     ) : Nil
-      session.register_udf(name, Columnar::DataType.boolean) do |args, pool|
+      session.register_udf(name, Arrow::DataType.boolean) do |args, pool|
         raise ArgumentError.new("#{name} expects 2 arguments (geom1, geom2)") unless args.size == 2
         len = args[0].length
         cache1 = WktCache.new
@@ -176,10 +176,10 @@ module Querious
       name : String,
       &op : Geometry -> Float64
     ) : Nil
-      session.register_udf(name, Columnar::DataType.float64) do |args, pool|
+      session.register_udf(name, Arrow::DataType.float64) do |args, pool|
         raise ArgumentError.new("#{name} expects 1 argument (geom)") unless args.size == 1
         len = args[0].length
-        builder = Columnar::PrimitiveArrayBuilder(Float64).new(len, pool: pool)
+        builder = Arrow::PrimitiveArrayBuilder(Float64).new(len, pool: pool)
         cache = WktCache.new
         begin
           len.times do |i|
@@ -209,10 +209,10 @@ module Querious
       name : String,
       &op : Geometry -> Geometry
     ) : Nil
-      session.register_udf(name, Columnar::DataType.utf8_view) do |args, pool|
+      session.register_udf(name, Arrow::DataType.utf8_view) do |args, pool|
         raise ArgumentError.new("#{name} expects 1 argument (geom)") unless args.size == 1
         len = args[0].length
-        builder = Columnar::Utf8ViewArrayBuilder.new(len, pool: pool)
+        builder = Arrow::Utf8ViewArrayBuilder.new(len, pool: pool)
         cache = WktCache.new
         begin
           len.times do |i|
@@ -239,10 +239,10 @@ module Querious
     # Registers all vectorized geospatial SQL `ST_*` scalar functions onto `session`.
     def self.register_all(session : Session) : Nil
       # st_point(x, y) -> WKT "POINT(x y)"
-      session.register_udf("st_point", Columnar::DataType.utf8_view) do |args, pool|
+      session.register_udf("st_point", Arrow::DataType.utf8_view) do |args, pool|
         raise ArgumentError.new("st_point expects 2 arguments (x, y)") unless args.size == 2
         len = args[0].length
-        builder = Columnar::Utf8ViewArrayBuilder.new(len, pool: pool)
+        builder = Arrow::Utf8ViewArrayBuilder.new(len, pool: pool)
         begin
           len.times do |i|
             x = read_float64(args[0], i)
@@ -261,10 +261,10 @@ module Querious
       end
 
       # st_x(wkt) -> Float64
-      session.register_udf("st_x", Columnar::DataType.float64) do |args, pool|
+      session.register_udf("st_x", Arrow::DataType.float64) do |args, pool|
         raise ArgumentError.new("st_x expects 1 argument (wkt)") unless args.size == 1
         len = args[0].length
-        builder = Columnar::PrimitiveArrayBuilder(Float64).new(len, pool: pool)
+        builder = Arrow::PrimitiveArrayBuilder(Float64).new(len, pool: pool)
         cache = WktCache.new
         begin
           len.times do |i|
@@ -288,10 +288,10 @@ module Querious
       end
 
       # st_y(wkt) -> Float64
-      session.register_udf("st_y", Columnar::DataType.float64) do |args, pool|
+      session.register_udf("st_y", Arrow::DataType.float64) do |args, pool|
         raise ArgumentError.new("st_y expects 1 argument (wkt)") unless args.size == 1
         len = args[0].length
-        builder = Columnar::PrimitiveArrayBuilder(Float64).new(len, pool: pool)
+        builder = Arrow::PrimitiveArrayBuilder(Float64).new(len, pool: pool)
         cache = WktCache.new
         begin
           len.times do |i|
@@ -315,10 +315,10 @@ module Querious
       end
 
       # st_distance(wkt1, wkt2) -> Float64 (planar Euclidean)
-      session.register_udf("st_distance", Columnar::DataType.float64) do |args, pool|
+      session.register_udf("st_distance", Arrow::DataType.float64) do |args, pool|
         raise ArgumentError.new("st_distance expects 2 arguments (wkt1, wkt2)") unless args.size == 2
         len = args[0].length
-        builder = Columnar::PrimitiveArrayBuilder(Float64).new(len, pool: pool)
+        builder = Arrow::PrimitiveArrayBuilder(Float64).new(len, pool: pool)
         cache1 = WktCache.new
         cache2 = WktCache.new
         begin
@@ -346,10 +346,10 @@ module Querious
       end
 
       # st_distance_sphere(wkt1, wkt2) -> Float64 (Haversine meters)
-      session.register_udf("st_distance_sphere", Columnar::DataType.float64) do |args, pool|
+      session.register_udf("st_distance_sphere", Arrow::DataType.float64) do |args, pool|
         raise ArgumentError.new("st_distance_sphere expects 2 arguments (wkt1, wkt2)") unless args.size == 2
         len = args[0].length
-        builder = Columnar::PrimitiveArrayBuilder(Float64).new(len, pool: pool)
+        builder = Arrow::PrimitiveArrayBuilder(Float64).new(len, pool: pool)
         cache1 = WktCache.new
         cache2 = WktCache.new
         begin
@@ -388,7 +388,7 @@ module Querious
       register_binary_predicate(session, "st_equals") { |g1, g2| Geo.equals?(g1, g2) }
 
       # st_dwithin(geom1, geom2, dist) -> Boolean
-      session.register_udf("st_dwithin", Columnar::DataType.boolean) do |args, pool|
+      session.register_udf("st_dwithin", Arrow::DataType.boolean) do |args, pool|
         raise ArgumentError.new("st_dwithin expects 3 arguments (geom1, geom2, dist)") unless args.size == 3
         len = args[0].length
         cache1 = WktCache.new
@@ -416,10 +416,10 @@ module Querious
       register_unary_geom_op(session, "st_convex_hull") { |g| Geo.convex_hull(g) }
 
       # st_simplify(geom, tolerance) -> Utf8View (WKT/EWKT)
-      session.register_udf("st_simplify", Columnar::DataType.utf8_view) do |args, pool|
+      session.register_udf("st_simplify", Arrow::DataType.utf8_view) do |args, pool|
         raise ArgumentError.new("st_simplify expects 2 arguments (geom, tolerance)") unless args.size == 2
         len = args[0].length
-        builder = Columnar::Utf8ViewArrayBuilder.new(len, pool: pool)
+        builder = Arrow::Utf8ViewArrayBuilder.new(len, pool: pool)
         cache = WktCache.new
         begin
           len.times do |i|
@@ -444,7 +444,7 @@ module Querious
       end
 
       # st_is_valid(geom) -> Boolean
-      session.register_udf("st_is_valid", Columnar::DataType.boolean) do |args, pool|
+      session.register_udf("st_is_valid", Arrow::DataType.boolean) do |args, pool|
         raise ArgumentError.new("st_is_valid expects 1 argument (geom)") unless args.size == 1
         len = args[0].length
         cache = WktCache.new
@@ -458,10 +458,10 @@ module Querious
       end
 
       # st_srid(geom) -> Int64
-      session.register_udf("st_srid", Columnar::DataType.int64) do |args, pool|
+      session.register_udf("st_srid", Arrow::DataType.int64) do |args, pool|
         raise ArgumentError.new("st_srid expects 1 argument (geom)") unless args.size == 1
         len = args[0].length
-        builder = Columnar::PrimitiveArrayBuilder(Int64).new(len, pool: pool)
+        builder = Arrow::PrimitiveArrayBuilder(Int64).new(len, pool: pool)
         cache = WktCache.new
         begin
           len.times do |i|
@@ -485,10 +485,10 @@ module Querious
       end
 
       # st_set_srid(geom, srid) -> Utf8View (EWKT)
-      session.register_udf("st_set_srid", Columnar::DataType.utf8_view) do |args, pool|
+      session.register_udf("st_set_srid", Arrow::DataType.utf8_view) do |args, pool|
         raise ArgumentError.new("st_set_srid expects 2 arguments (geom, srid)") unless args.size == 2
         len = args[0].length
-        builder = Columnar::Utf8ViewArrayBuilder.new(len, pool: pool)
+        builder = Arrow::Utf8ViewArrayBuilder.new(len, pool: pool)
         cache = WktCache.new
         begin
           len.times do |i|
@@ -516,12 +516,12 @@ module Querious
       end
 
       # st_geom_from_wkt(wkt[, srid]) -> Utf8View (canonical WKT/EWKT)
-      session.register_udf("st_geom_from_wkt", Columnar::DataType.utf8_view) do |args, pool|
+      session.register_udf("st_geom_from_wkt", Arrow::DataType.utf8_view) do |args, pool|
         unless args.size == 1 || args.size == 2
           raise ArgumentError.new("st_geom_from_wkt expects 1 or 2 arguments (wkt[, srid])")
         end
         len = args[0].length
-        builder = Columnar::Utf8ViewArrayBuilder.new(len, pool: pool)
+        builder = Arrow::Utf8ViewArrayBuilder.new(len, pool: pool)
         cache = WktCache.new
         begin
           len.times do |i|
@@ -555,12 +555,12 @@ module Querious
       end
 
       # st_geom_from_wkb(wkb_bytes_or_hex[, srid]) -> Utf8View (canonical WKT/EWKT)
-      session.register_udf("st_geom_from_wkb", Columnar::DataType.utf8_view) do |args, pool|
+      session.register_udf("st_geom_from_wkb", Arrow::DataType.utf8_view) do |args, pool|
         unless args.size == 1 || args.size == 2
           raise ArgumentError.new("st_geom_from_wkb expects 1 or 2 arguments (wkb[, srid])")
         end
         len = args[0].length
-        builder = Columnar::Utf8ViewArrayBuilder.new(len, pool: pool)
+        builder = Arrow::Utf8ViewArrayBuilder.new(len, pool: pool)
         begin
           len.times do |i|
             raw = read_raw_bytes(args[0], i)
@@ -593,10 +593,10 @@ module Querious
       end
 
       # st_geom_from_geojson(geojson) -> Utf8View (canonical WKT)
-      session.register_udf("st_geom_from_geojson", Columnar::DataType.utf8_view) do |args, pool|
+      session.register_udf("st_geom_from_geojson", Arrow::DataType.utf8_view) do |args, pool|
         raise ArgumentError.new("st_geom_from_geojson expects 1 argument (geojson)") unless args.size == 1
         len = args[0].length
-        builder = Columnar::Utf8ViewArrayBuilder.new(len, pool: pool)
+        builder = Arrow::Utf8ViewArrayBuilder.new(len, pool: pool)
         begin
           len.times do |i|
             gj = read_string(args[0], i)
@@ -623,10 +623,10 @@ module Querious
       end
 
       # st_as_wkt(geom) -> Utf8View (canonical OGC WKT without SRID prefix)
-      session.register_udf("st_as_wkt", Columnar::DataType.utf8_view) do |args, pool|
+      session.register_udf("st_as_wkt", Arrow::DataType.utf8_view) do |args, pool|
         raise ArgumentError.new("st_as_wkt expects 1 argument (geom)") unless args.size == 1
         len = args[0].length
-        builder = Columnar::Utf8ViewArrayBuilder.new(len, pool: pool)
+        builder = Arrow::Utf8ViewArrayBuilder.new(len, pool: pool)
         cache = WktCache.new
         begin
           len.times do |i|
@@ -650,10 +650,10 @@ module Querious
       end
 
       # st_as_binary(geom) -> Utf8View (raw OGC WKB bytes)
-      session.register_udf("st_as_binary", Columnar::DataType.utf8_view) do |args, pool|
+      session.register_udf("st_as_binary", Arrow::DataType.utf8_view) do |args, pool|
         raise ArgumentError.new("st_as_binary expects 1 argument (geom)") unless args.size == 1
         len = args[0].length
-        builder = Columnar::Utf8ViewArrayBuilder.new(len, pool: pool)
+        builder = Arrow::Utf8ViewArrayBuilder.new(len, pool: pool)
         cache = WktCache.new
         begin
           len.times do |i|
@@ -677,12 +677,12 @@ module Querious
       end
 
       # st_geohash(lat, lon[, precision]) -> Utf8View
-      session.register_udf("st_geohash", Columnar::DataType.utf8_view) do |args, pool|
+      session.register_udf("st_geohash", Arrow::DataType.utf8_view) do |args, pool|
         unless args.size == 2 || args.size == 3
           raise ArgumentError.new("st_geohash expects 2 or 3 arguments (lat, lon[, precision])")
         end
         len = args[0].length
-        builder = Columnar::Utf8ViewArrayBuilder.new(len, pool: pool)
+        builder = Arrow::Utf8ViewArrayBuilder.new(len, pool: pool)
         begin
           len.times do |i|
             lat = read_float64(args[0], i)
@@ -702,10 +702,10 @@ module Querious
       end
 
       # st_as_geojson(wkt) -> Utf8View
-      session.register_udf("st_as_geojson", Columnar::DataType.utf8_view) do |args, pool|
+      session.register_udf("st_as_geojson", Arrow::DataType.utf8_view) do |args, pool|
         raise ArgumentError.new("st_as_geojson expects 1 argument (wkt)") unless args.size == 1
         len = args[0].length
-        builder = Columnar::Utf8ViewArrayBuilder.new(len, pool: pool)
+        builder = Arrow::Utf8ViewArrayBuilder.new(len, pool: pool)
         cache = WktCache.new
         begin
           len.times do |i|
