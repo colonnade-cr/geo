@@ -149,11 +149,11 @@ describe "Querious::Geo" do
     end
   end
 
-  describe Geohash do
+  describe Querious::Geo::Geohash do
     it "matches canonical geohash test vectors and decodes within bounding box accuracy" do
-      Geohash.encode(42.6, -5.6, 5).should eq("ezs42")
-      Geohash.encode(57.64911, 10.40744, 11).should eq("u4pruydqqvj")
-      Geohash.encode(40.7128, -74.0060, 7).should eq("dr5regw")
+      Querious::Geo::Geohash.encode(42.6, -5.6, 5).should eq("ezs42")
+      Querious::Geo::Geohash.encode(57.64911, 10.40744, 11).should eq("u4pruydqqvj")
+      Querious::Geo::Geohash.encode(40.7128, -74.0060, 7).should eq("dr5regw")
 
       coords = [
         {40.7128, -74.0060},
@@ -165,21 +165,21 @@ describe "Querious::Geo" do
       ]
 
       coords.each do |lat, lon|
-        hash = Geohash.encode(lat, lon, 9)
+        hash = Querious::Geo::Geohash.encode(lat, lon, 9)
         hash.size.should eq(9)
-        bbox = Geohash.decode_bbox(hash)
+        bbox = Querious::Geo::Geohash.decode_bbox(hash)
         bbox.contains?(lon, lat).should be_true
 
-        dlat, dlon = Geohash.decode(hash)
+        dlat, dlon = Querious::Geo::Geohash.decode(hash)
         (dlat - lat).abs.should be < 1e-4
         (dlon - lon).abs.should be < 1e-4
       end
 
-      expect_raises(GeohashError) { Geohash.encode(95.0, 0.0) }
-      expect_raises(GeohashError) { Geohash.encode(0.0, 181.0) }
-      expect_raises(GeohashError) { Geohash.encode(0.0, 0.0, 0) }
-      expect_raises(GeohashError) { Geohash.decode("") }
-      expect_raises(GeohashError) { Geohash.decode("invalid!") }
+      expect_raises(GeohashError) { Querious::Geo::Geohash.encode(95.0, 0.0) }
+      expect_raises(GeohashError) { Querious::Geo::Geohash.encode(0.0, 181.0) }
+      expect_raises(GeohashError) { Querious::Geo::Geohash.encode(0.0, 0.0, 0) }
+      expect_raises(GeohashError) { Querious::Geo::Geohash.decode("") }
+      expect_raises(GeohashError) { Querious::Geo::Geohash.decode("invalid!") }
     end
   end
 
