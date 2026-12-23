@@ -96,7 +96,7 @@ def read_f64_cell(col : Arrow::ColumnArray, row : Int32) : Float64?
   when Arrow::Float32Array then col.raw_value(row).to_f64
   when Arrow::Int64Array   then col.raw_value(row).to_f64
   when Arrow::Int32Array   then col.raw_value(row).to_f64
-  else                                       raise "Expected numeric column, got #{col.class}"
+  else                          raise "Expected numeric column, got #{col.class}"
   end
 end
 
