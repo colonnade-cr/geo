@@ -1,6 +1,20 @@
 require "geo"
 
 module Querious
+  # Pure-Crystal geospatial geometry types, WKT/WKB/GeoJSON codecs, Geohash,
+  # generic `RTree` spatial index (delegated to `algo-cr/geo`), and vectorized
+  # SQL `ST_*` scalar UDFs for Querious.
+  #
+  # ```
+  # require "querious-geo"
+  #
+  # sf = Querious::Geo::Geometry.from_wkt("POINT(-122.4194 37.7749)").as(Querious::Geo::Point)
+  # nyc = Querious::Geo::Point.new(-74.0060, 40.7128)
+  # km = Querious::Geo.distance_sphere(sf, nyc) / 1000.0
+  #
+  # session = Querious::Session.new
+  # session.register_geo_functions
+  # ```
   module Geo
     # Mean Earth radius in meters (IUGG / PostGIS ST_DistanceSphere).
     EARTH_RADIUS_METERS = ::Geo::EARTH_RADIUS_METERS

@@ -236,7 +236,29 @@ module Querious
       end
     end
 
-    # Registers all vectorized geospatial SQL `ST_*` scalar functions onto `session`.
+    # Registers all 27 vectorized geospatial SQL `ST_*` scalar functions onto `session`:
+    #
+    # - **Constructors & accessors:** `st_point(x, y)`, `st_x(wkt)`, `st_y(wkt)`,
+    #   `st_srid(geom)`, `st_set_srid(geom, srid)`, `st_is_valid(geom)`
+    # - **Codecs & Geohash:** `st_geom_from_wkt(wkt[, srid])`,
+    #   `st_geom_from_wkb(wkb[, srid])`, `st_geom_from_geojson(geojson)`,
+    #   `st_as_wkt(geom)`, `st_as_binary(geom)`, `st_as_geojson(geom)`,
+    #   `st_geohash(lat, lon[, precision])`
+    # - **Spatial predicates:** `st_contains`, `st_within`, `st_intersects`,
+    #   `st_covers`, `st_covered_by`, `st_touches`, `st_crosses`, `st_overlaps`,
+    #   `st_disjoint`, `st_equals`, `st_dwithin(g1, g2, dist)`
+    # - **Measures & constructive ops:** `st_distance`, `st_distance_sphere`,
+    #   `st_area`, `st_length`, `st_perimeter`, `st_centroid`, `st_envelope`,
+    #   `st_convex_hull`, `st_simplify(geom, tolerance)`
+    #
+    # ```
+    # session = Querious::Session.new
+    # Querious::Geo.register_all(session)
+    # batches = session.collect(
+    #   session.sql("SELECT st_contains('POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))', st_point(5, 5))")
+    # )
+    # batches.each(&.release)
+    # ```
     def self.register_all(session : Session) : Nil
       # st_point(x, y) -> WKT "POINT(x y)"
       session.register_udf("st_point", Arrow::DataType.utf8_view) do |args, pool|
