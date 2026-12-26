@@ -15,7 +15,7 @@ license: MIT
 dependencies:
   geo:
     github: algo-cr/geo
-    branch: main
+    version: ~> 1.0.0
   querious-engine:
     github: querious-cr/engine
     branch: main
