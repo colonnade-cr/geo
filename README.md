@@ -1,6 +1,6 @@
-# querious-geo
+# colonnade-geo
 
-Pure-Crystal geospatial geometry types, WKT/WKB/GeoJSON codecs, Geohash, generic R-Tree spatial index, and vectorized SQL `ST_*` functions for [Querious](https://github.com/querious-cr/querious)—playing the role of Rust's `geo` / `geozero` / `rstar` / SedonaDB extensions in the Apache DataFusion ecosystem.
+Pure-Crystal geospatial geometry types, WKT/WKB/GeoJSON codecs, Geohash, generic R-Tree spatial index, and vectorized SQL `ST_*` functions for [Colonnade](https://github.com/colonnade-cr/colonnade)—playing the role of Rust's `geo` / `geozero` / `rstar` / SedonaDB extensions in the Apache DataFusion ecosystem.
 
 ## Features
 
@@ -8,7 +8,7 @@ Pure-Crystal geospatial geometry types, WKT/WKB/GeoJSON codecs, Geohash, generic
 - **Interchange codecs:** Full Well-Known Text (`Geometry.from_wkt`), Well-Known Binary / EWKB (`WKB.encode` / `WKB.decode`), GeoJSON (`Geometry.from_geojson`), and `Geohash.encode` / `decode` / `decode_bbox`.
 - **Spatial predicates & metrics:** Planar `Geo.distance`, spherical Haversine `Geo.distance_sphere`, OGC predicates (`contains?`, `within?`, `intersects?`, `covers?`, `covered_by?`, `touches?`, `crosses?`, `overlaps?`, `disjoint?`, `equals?`, `dwithin?`), measures (`area`, `length`, `perimeter`), constructive ops (`centroid`, `envelope`, `convex_hull`, `simplify`), and `is_valid?`.
 - **Generic `RTree(T)` spatial index:** Supports `insert`, `delete`, bounding-box `query`, `query_point`, and k-nearest-neighbor queries over arbitrary values.
-- **SQL `ST_*` UDF pack:** `Session#register_geo_functions` exposes 27 vectorized geospatial functions directly in Querious SQL:
+- **SQL `ST_*` UDF pack:** `Session#register_geo_functions` exposes 27 vectorized geospatial functions directly in Colonnade SQL:
   - Constructors & accessors: `st_point`, `st_x`, `st_y`, `st_srid`, `st_set_srid`, `st_is_valid`
   - Codecs & geohash: `st_geom_from_wkt`, `st_geom_from_wkb`, `st_geom_from_geojson`, `st_as_wkt`, `st_as_binary`, `st_as_geojson`, `st_geohash`
   - Predicates: `st_contains`, `st_within`, `st_intersects`, `st_covers`, `st_covered_by`, `st_touches`, `st_crosses`, `st_overlaps`, `st_disjoint`, `st_equals`, `st_dwithin`
@@ -16,7 +16,7 @@ Pure-Crystal geospatial geometry types, WKT/WKB/GeoJSON codecs, Geohash, generic
 
 ## Architecture / Built On
 
-`querious-geo` wraps the standalone [`algo-cr/geo`](https://github.com/algo-cr/geo) shard. All geometry types, WKT/WKB/GeoJSON codecs, Geohash, `RTree`, and spatial predicates/measures are re-exported under `Querious::Geo`, while `querious-geo` adds the Arrow-vectorized SQL `ST_*` scalar UDF pack (`Querious::Geo.register_all` and `Querious::Session#register_geo_functions`) with per-batch WKT parse caching.
+`colonnade-geo` wraps the standalone [`algo-cr/geo`](https://github.com/algo-cr/geo) shard. All geometry types, WKT/WKB/GeoJSON codecs, Geohash, `RTree`, and spatial predicates/measures are re-exported under `Colonnade::Geo`, while `colonnade-geo` adds the Arrow-vectorized SQL `ST_*` scalar UDF pack (`Colonnade::Geo.register_all` and `Colonnade::Session#register_geo_functions`) with per-batch WKT parse caching.
 
 ## Installation
 
@@ -24,26 +24,26 @@ Add this to your application's `shard.yml`:
 
 ```yaml
 dependencies:
-  querious-geo:
-    github: querious-cr/geo
+  colonnade-geo:
+    github: colonnade-cr/geo
     branch: main
 ```
 
-No external native libraries beyond `querious-engine` prerequisites are required.
+No external native libraries beyond `colonnade-engine` prerequisites are required.
 
 ## Quick Example
 
 ```crystal
-require "querious-geo"
+require "colonnade-geo"
 
-sf = Querious::Geo::Geometry.from_wkt("POINT(-122.4194 37.7749)").as(Querious::Geo::Point)
-nyc = Querious::Geo::Point.new(-74.0060, 40.7128)
+sf = Colonnade::Geo::Geometry.from_wkt("POINT(-122.4194 37.7749)").as(Colonnade::Geo::Point)
+nyc = Colonnade::Geo::Point.new(-74.0060, 40.7128)
 
-meters = Querious::Geo.distance_sphere(sf, nyc)
-hash = Querious::Geo::Geohash.encode(sf.y, sf.x, precision: 7)
+meters = Colonnade::Geo.distance_sphere(sf, nyc)
+hash = Colonnade::Geo::Geohash.encode(sf.y, sf.x, precision: 7)
 puts "SF -> NYC: #{(meters / 1000.0).round(1)} km (geohash=#{hash})"
 
-session = Querious::Session.new
+session = Colonnade::Session.new
 session.register_geo_functions
 
 batches = session.collect(
