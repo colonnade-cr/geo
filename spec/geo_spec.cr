@@ -1,10 +1,10 @@
 require "./spec_helper"
 
-include Colonnade
+include QueryFlow
 include Arrow
-include Colonnade::Geo
+include QueryFlow::Geo
 
-describe "Colonnade::Geo" do
+describe "QueryFlow::Geo" do
   describe BBox do
     it "computes intersection, containment, expansion, and area" do
       a = BBox.new(0.0, 0.0, 10.0, 5.0)
@@ -149,11 +149,11 @@ describe "Colonnade::Geo" do
     end
   end
 
-  describe Colonnade::Geo::Geohash do
+  describe QueryFlow::Geo::Geohash do
     it "matches canonical geohash test vectors and decodes within bounding box accuracy" do
-      Colonnade::Geo::Geohash.encode(42.6, -5.6, 5).should eq("ezs42")
-      Colonnade::Geo::Geohash.encode(57.64911, 10.40744, 11).should eq("u4pruydqqvj")
-      Colonnade::Geo::Geohash.encode(40.7128, -74.0060, 7).should eq("dr5regw")
+      QueryFlow::Geo::Geohash.encode(42.6, -5.6, 5).should eq("ezs42")
+      QueryFlow::Geo::Geohash.encode(57.64911, 10.40744, 11).should eq("u4pruydqqvj")
+      QueryFlow::Geo::Geohash.encode(40.7128, -74.0060, 7).should eq("dr5regw")
 
       coords = [
         {40.7128, -74.0060},
@@ -165,21 +165,21 @@ describe "Colonnade::Geo" do
       ]
 
       coords.each do |lat, lon|
-        hash = Colonnade::Geo::Geohash.encode(lat, lon, 9)
+        hash = QueryFlow::Geo::Geohash.encode(lat, lon, 9)
         hash.size.should eq(9)
-        bbox = Colonnade::Geo::Geohash.decode_bbox(hash)
+        bbox = QueryFlow::Geo::Geohash.decode_bbox(hash)
         bbox.contains?(lon, lat).should be_true
 
-        dlat, dlon = Colonnade::Geo::Geohash.decode(hash)
+        dlat, dlon = QueryFlow::Geo::Geohash.decode(hash)
         (dlat - lat).abs.should be < 1e-4
         (dlon - lon).abs.should be < 1e-4
       end
 
-      expect_raises(GeohashError) { Colonnade::Geo::Geohash.encode(95.0, 0.0) }
-      expect_raises(GeohashError) { Colonnade::Geo::Geohash.encode(0.0, 181.0) }
-      expect_raises(GeohashError) { Colonnade::Geo::Geohash.encode(0.0, 0.0, 0) }
-      expect_raises(GeohashError) { Colonnade::Geo::Geohash.decode("") }
-      expect_raises(GeohashError) { Colonnade::Geo::Geohash.decode("invalid!") }
+      expect_raises(GeohashError) { QueryFlow::Geo::Geohash.encode(95.0, 0.0) }
+      expect_raises(GeohashError) { QueryFlow::Geo::Geohash.encode(0.0, 181.0) }
+      expect_raises(GeohashError) { QueryFlow::Geo::Geohash.encode(0.0, 0.0, 0) }
+      expect_raises(GeohashError) { QueryFlow::Geo::Geohash.decode("") }
+      expect_raises(GeohashError) { QueryFlow::Geo::Geohash.decode("invalid!") }
     end
   end
 

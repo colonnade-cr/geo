@@ -1,18 +1,18 @@
 require "geo"
 
-module Colonnade
+module QueryFlow
   # Pure-Crystal geospatial geometry types, WKT/WKB/GeoJSON codecs, Geohash,
   # generic `RTree` spatial index (delegated to `algo-cr/geo`), and vectorized
-  # SQL `ST_*` scalar UDFs for Colonnade.
+  # SQL `ST_*` scalar UDFs for QueryFlow.
   #
   # ```
-  # require "colonnade-geo"
+  # require "queryflow-geo"
   #
-  # sf = Colonnade::Geo::Geometry.from_wkt("POINT(-122.4194 37.7749)").as(Colonnade::Geo::Point)
-  # nyc = Colonnade::Geo::Point.new(-74.0060, 40.7128)
-  # km = Colonnade::Geo.distance_sphere(sf, nyc) / 1000.0
+  # sf = QueryFlow::Geo::Geometry.from_wkt("POINT(-122.4194 37.7749)").as(QueryFlow::Geo::Point)
+  # nyc = QueryFlow::Geo::Point.new(-74.0060, 40.7128)
+  # km = QueryFlow::Geo.distance_sphere(sf, nyc) / 1000.0
   #
-  # session = Colonnade::Session.new
+  # session = QueryFlow::Session.new
   # session.register_geo_functions
   # ```
   module Geo
@@ -54,9 +54,9 @@ module Colonnade
     # Returns the minimum planar Euclidean distance between geometries `a` and `b`.
     #
     # ```
-    # a = Colonnade::Geo::Point.new(0.0, 0.0)
-    # b = Colonnade::Geo::Point.new(3.0, 4.0)
-    # Colonnade::Geo.distance(a, b) # => 5.0
+    # a = QueryFlow::Geo::Point.new(0.0, 0.0)
+    # b = QueryFlow::Geo::Point.new(3.0, 4.0)
+    # QueryFlow::Geo.distance(a, b) # => 5.0
     # ```
     def self.distance(a : Geometry, b : Geometry) : Float64
       ::Geo.distance(a, b)
@@ -66,9 +66,9 @@ module Colonnade
     # lon/lat `Point` geometries (`x = longitude`, `y = latitude`).
     #
     # ```
-    # sf = Colonnade::Geo::Point.new(-122.4194, 37.7749)
-    # nyc = Colonnade::Geo::Point.new(-74.0060, 40.7128)
-    # meters = Colonnade::Geo.distance_sphere(sf, nyc)
+    # sf = QueryFlow::Geo::Point.new(-122.4194, 37.7749)
+    # nyc = QueryFlow::Geo::Point.new(-74.0060, 40.7128)
+    # meters = QueryFlow::Geo.distance_sphere(sf, nyc)
     # ```
     def self.distance_sphere(p1 : Point, p2 : Point) : Float64
       ::Geo.distance_sphere(p1, p2)
@@ -97,9 +97,9 @@ module Colonnade
     # Returns `true` if `g1` contains `g2` according to OGC `ST_Contains`.
     #
     # ```
-    # box = Colonnade::Geo::Geometry.from_wkt("POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))")
-    # pt = Colonnade::Geo::Point.new(5.0, 5.0)
-    # Colonnade::Geo.contains?(box, pt) # => true
+    # box = QueryFlow::Geo::Geometry.from_wkt("POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))")
+    # pt = QueryFlow::Geo::Point.new(5.0, 5.0)
+    # QueryFlow::Geo.contains?(box, pt) # => true
     # ```
     def self.contains?(g1 : Geometry, g2 : Geometry) : Bool
       ::Geo.contains?(g1, g2)
@@ -188,8 +188,8 @@ module Colonnade
     # Simplifies `geom` using the Douglas-Peucker algorithm with the given `tolerance`.
     #
     # ```
-    # line = Colonnade::Geo::Geometry.from_wkt("LINESTRING(0 0, 1 0.1, 2 0)")
-    # simplified = Colonnade::Geo.simplify(line, 0.5)
+    # line = QueryFlow::Geo::Geometry.from_wkt("LINESTRING(0 0, 1 0.1, 2 0)")
+    # simplified = QueryFlow::Geo.simplify(line, 0.5)
     # ```
     def self.simplify(geom : Geometry, tolerance : Float64) : Geometry
       ::Geo.simplify(geom, tolerance)

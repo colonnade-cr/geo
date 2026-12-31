@@ -1,5 +1,5 @@
 require "json"
-require "../src/colonnade-geo"
+require "../src/queryflow-geo"
 
 struct BenchResult
   include JSON::Serializable
@@ -104,18 +104,18 @@ begin
   num_ops = 100_000
 
   # Realistic fleet telemetry points around NYC metro + reference landmarks
-  pts_a = Array(Colonnade::Geo::Point).new(num_ops) do
+  pts_a = Array(QueryFlow::Geo::Point).new(num_ops) do
     lon = -74.15 + rng.next_float * 0.35
     lat = 40.62 + rng.next_float * 0.28
-    Colonnade::Geo::Point.new(lon, lat)
+    QueryFlow::Geo::Point.new(lon, lat)
   end
-  city_hall = Colonnade::Geo::Point.new(-74.0060, 40.7128)
+  city_hall = QueryFlow::Geo::Point.new(-74.0060, 40.7128)
 
   # Manhattan geofence polygon with Central Park exclusion hole
-  geofence = Colonnade::Geo::Geometry.from_wkt(
+  geofence = QueryFlow::Geo::Geometry.from_wkt(
     "POLYGON((-74.025 40.700, -73.965 40.700, -73.930 40.800, -73.955 40.820, -74.010 40.760, -74.025 40.700), " \
     "(-73.982 40.764, -73.958 40.764, -73.949 40.797, -73.973 40.797, -73.982 40.764))"
-  ).as(Colonnade::Geo::Polygon)
+  ).as(QueryFlow::Geo::Polygon)
   fence_bbox = geofence.bbox
 
   results << run_bench("geo_haversine_100k", num_ops.to_i64, "ops/s", warmup: 2, iterations: 15) do
@@ -123,8 +123,8 @@ begin
     inside_cnt = 0
     num_ops.times do |i|
       pt = pts_a[i]
-      dist_sum += Colonnade::Geo.distance_sphere(pt, city_hall)
-      if fence_bbox.contains?(pt.x, pt.y) && Colonnade::Geo.contains?(geofence, pt)
+      dist_sum += QueryFlow::Geo.distance_sphere(pt, city_hall)
+      if fence_bbox.contains?(pt.x, pt.y) && QueryFlow::Geo.contains?(geofence, pt)
         inside_cnt += 1
       end
     end
@@ -136,29 +136,29 @@ end
 # --- 2. geo_spatial_index_query_5k ---
 begin
   rng = Random::PCG32.new(1337_u64)
-  tree = Colonnade::Geo::RTree(Int32).new(max_entries: 16)
+  tree = QueryFlow::Geo::RTree(Int32).new(max_entries: 16)
   num_indexed = 10_000
 
   num_indexed.times do |i|
     cx = rng.next_float * 200.0 - 100.0
     cy = rng.next_float * 200.0 - 100.0
     bb = if i.even?
-           Colonnade::Geo::BBox.from_point(cx, cy)
+           QueryFlow::Geo::BBox.from_point(cx, cy)
          else
            hw = rng.next_float * 1.5
            hh = rng.next_float * 1.5
-           Colonnade::Geo::BBox.new(cx - hw, cy - hh, cx + hw, cy + hh)
+           QueryFlow::Geo::BBox.new(cx - hw, cy - hh, cx + hw, cy + hh)
          end
     tree.insert(bb, i)
   end
 
   num_queries = 5_000
-  qboxes = Array(Colonnade::Geo::BBox).new(4_000) do
+  qboxes = Array(QueryFlow::Geo::BBox).new(4_000) do
     qx = rng.next_float * 190.0 - 95.0
     qy = rng.next_float * 190.0 - 95.0
     qw = 2.0 + rng.next_float * 8.0
     qh = 2.0 + rng.next_float * 8.0
-    Colonnade::Geo::BBox.new(qx, qy, qx + qw, qy + qh)
+    QueryFlow::Geo::BBox.new(qx, qy, qx + qw, qy + qh)
   end
   knn_pts = Array({Float64, Float64}).new(1_000) do
     {rng.next_float * 200.0 - 100.0, rng.next_float * 200.0 - 100.0}
@@ -178,4 +178,4 @@ begin
 end
 
 raise "Unexpected sink" if sink < 0.0
-emit_report(BenchReport.new("colonnade-geo", results), json_mode)
+emit_report(BenchReport.new("queryflow-geo", results), json_mode)

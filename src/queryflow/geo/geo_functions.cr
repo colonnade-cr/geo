@@ -1,9 +1,9 @@
-require "colonnade-engine"
+require "queryflow-engine"
 require "./geometry"
 require "./wkb"
 require "./geohash"
 
-module Colonnade
+module QueryFlow
   module Geo
     # Lightweight single-entry WKT/EWKT parse cache so constant SQL geometry literals
     # (e.g. a geofence `POLYGON((...))`) are parsed once per RecordBatch.
@@ -252,8 +252,8 @@ module Colonnade
     #   `st_convex_hull`, `st_simplify(geom, tolerance)`
     #
     # ```
-    # session = Colonnade::Session.new
-    # Colonnade::Geo.register_all(session)
+    # session = QueryFlow::Session.new
+    # QueryFlow::Geo.register_all(session)
     # batches = session.collect(
     #   session.sql("SELECT st_contains('POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))', st_point(5, 5))")
     # )
