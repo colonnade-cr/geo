@@ -1,7 +1,7 @@
 require "file_utils"
 require "json"
 require "process"
-require "../src/colonnade-geo"
+require "../src/queryflow-geo"
 
 TOLERANCE = 1e-6
 
@@ -62,7 +62,7 @@ def approx_eq?(a : Float64, b : Float64, tol : Float64 = TOLERANCE) : Bool
   diff <= tol * scale
 end
 
-def extract_f64_col(session : Colonnade::Session, sql : String) : Array(Float64?)
+def extract_f64_col(session : QueryFlow::Session, sql : String) : Array(Float64?)
   batches = session.collect(session.sql(sql))
   out = [] of Float64?
   begin
@@ -100,7 +100,7 @@ def read_f64_cell(col : Arrow::ColumnArray, row : Int32) : Float64?
   end
 end
 
-def extract_bool_col(session : Colonnade::Session, sql : String) : Array(Bool?)
+def extract_bool_col(session : QueryFlow::Session, sql : String) : Array(Bool?)
   batches = session.collect(session.sql(sql))
   out = [] of Bool?
   begin
@@ -132,7 +132,7 @@ def read_bool_cell(col : Arrow::ColumnArray, row : Int32) : Bool?
   col.as(Arrow::BooleanArray).raw_value(row)
 end
 
-def extract_str_col(session : Colonnade::Session, sql : String) : Array(String?)
+def extract_str_col(session : QueryFlow::Session, sql : String) : Array(String?)
   batches = session.collect(session.sql(sql))
   out = [] of String?
   begin
@@ -164,7 +164,7 @@ def read_str_cell(col : Arrow::ColumnArray, row : Int32) : String?
   String.new(col.as(Arrow::Utf8ViewArray).raw_bytes(row))
 end
 
-def extract_bytes_col(session : Colonnade::Session, sql : String) : Array(Bytes?)
+def extract_bytes_col(session : QueryFlow::Session, sql : String) : Array(Bytes?)
   batches = session.collect(session.sql(sql))
   out = [] of Bytes?
   begin
@@ -196,7 +196,7 @@ def read_bytes_cell(col : Arrow::ColumnArray, row : Int32) : Bytes?
   col.as(Arrow::Utf8ViewArray).raw_bytes(row).dup
 end
 
-def extract_i64_col(session : Colonnade::Session, sql : String) : Array(Int64?)
+def extract_i64_col(session : QueryFlow::Session, sql : String) : Array(Int64?)
   batches = session.collect(session.sql(sql))
   out = [] of Int64?
   begin
@@ -267,7 +267,7 @@ end
 
 def assert_f64_parity(label : String, q_vals : Array(Float64?), d_vals : Array(Float64?), failures : Array(String), tol : Float64 = TOLERANCE) : Bool
   unless q_vals.size == d_vals.size
-    failures << "[FAIL] #{label}: row count mismatch colonnade=#{q_vals.size} duckdb=#{d_vals.size}"
+    failures << "[FAIL] #{label}: row count mismatch queryflow=#{q_vals.size} duckdb=#{d_vals.size}"
     return false
   end
   ok = true
@@ -277,7 +277,7 @@ def assert_f64_parity(label : String, q_vals : Array(Float64?), d_vals : Array(F
     if qv.nil? && dv.nil?
       next
     elsif qv.nil? || dv.nil? || !approx_eq?(qv, dv, tol)
-      failures << "[FAIL] #{label} row #{i}: colonnade=#{qv.inspect}, duckdb=#{dv.inspect}"
+      failures << "[FAIL] #{label} row #{i}: queryflow=#{qv.inspect}, duckdb=#{dv.inspect}"
       ok = false
     end
   end
@@ -286,13 +286,13 @@ end
 
 def assert_bool_parity(label : String, q_vals : Array(Bool?), d_vals : Array(Bool?), failures : Array(String)) : Bool
   unless q_vals.size == d_vals.size
-    failures << "[FAIL] #{label}: row count mismatch colonnade=#{q_vals.size} duckdb=#{d_vals.size}"
+    failures << "[FAIL] #{label}: row count mismatch queryflow=#{q_vals.size} duckdb=#{d_vals.size}"
     return false
   end
   ok = true
   q_vals.size.times do |i|
     if q_vals[i] != d_vals[i]
-      failures << "[FAIL] #{label} row #{i}: colonnade=#{q_vals[i].inspect}, duckdb=#{d_vals[i].inspect}"
+      failures << "[FAIL] #{label} row #{i}: queryflow=#{q_vals[i].inspect}, duckdb=#{d_vals[i].inspect}"
       ok = false
     end
   end
@@ -300,13 +300,13 @@ def assert_bool_parity(label : String, q_vals : Array(Bool?), d_vals : Array(Boo
 end
 
 duckdb_bin = Process.find_executable("duckdb") || raise "duckdb binary not found in PATH"
-puts "=== colonnade-geo External Interop Validation (DuckDB spatial / GEOS) ==="
+puts "=== queryflow-geo External Interop Validation (DuckDB spatial / GEOS) ==="
 puts "  DuckDB: #{duckdb_bin}"
 
 # Ensure DuckDB spatial extension is installed (required on fresh CI runners)
 duckdb_exec(duckdb_bin, nil, "INSTALL spatial; LOAD spatial;")
 
-work_dir = File.tempname("colonnade_geo_interop")
+work_dir = File.tempname("queryflow_geo_interop")
 Dir.mkdir_p(work_dir)
 db_path = File.join(work_dir, "geo.duckdb")
 
@@ -392,9 +392,9 @@ begin
   duckdb_exec(duckdb_bin, db_path, ddl)
 
   # ------------------------------------------------------------------
-  # Populate Colonnade MemTables
+  # Populate QueryFlow MemTables
   # ------------------------------------------------------------------
-  session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
+  session = QueryFlow::Session.new(QueryFlow::RuntimeEnv.new(memory_pool: pool))
   session.register_geo_functions
 
   geoms_schema = Arrow::Schema.new([
@@ -472,14 +472,14 @@ begin
       qw = q_wkts[idx]
       dw = d_wkts[idx]
       if orig_wkt.nil?
-        failures << "[FAIL] WKT null row: colonnade=#{qw.inspect} duckdb=#{dw.inspect}" unless qw.nil? && dw.nil?
+        failures << "[FAIL] WKT null row: queryflow=#{qw.inspect} duckdb=#{dw.inspect}" unless qw.nil? && dw.nil?
         next
       end
       if qw.nil? || dw.nil?
-        failures << "[FAIL] WKT #{name}: unexpected nil colonnade=#{qw.inspect} duckdb=#{dw.inspect}"
+        failures << "[FAIL] WKT #{name}: unexpected nil queryflow=#{qw.inspect} duckdb=#{dw.inspect}"
         next
       end
-      # DuckDB parses Colonnade WKT and checks equality (skip ST_Equals on bowtie/geomcollection if GEOS rejects invalid)
+      # DuckDB parses QueryFlow WKT and checks equality (skip ST_Equals on bowtie/geomcollection if GEOS rejects invalid)
       if name == "bowtie_invalid"
         parsed_ok = duckdb_scalar_str(duckdb_bin, db_path, "ST_GeometryType(ST_GeomFromText(#{sql_quote(qw)}))")
         failures << "[FAIL] WKT #{name}: DuckDB failed to parse #{qw}" unless parsed_ok == "POLYGON"
@@ -487,12 +487,12 @@ begin
         parsed_ok = duckdb_scalar_str(duckdb_bin, db_path, "ST_GeometryType(ST_GeomFromText(#{sql_quote(qw)}))")
         failures << "[FAIL] WKT #{name}: DuckDB geometry type=#{parsed_ok}" unless parsed_ok == "GEOMETRYCOLLECTION"
         # Crystal parses DuckDB WKT
-        back = Colonnade::Geo::Geometry.from_wkt(dw)
-        orig = Colonnade::Geo::Geometry.from_wkt(orig_wkt)
+        back = QueryFlow::Geo::Geometry.from_wkt(dw)
+        orig = QueryFlow::Geo::Geometry.from_wkt(orig_wkt)
         failures << "[FAIL] WKT roundtrip #{name}: #{back.to_wkt} != #{orig.to_wkt}" unless back == orig
       else
         eq_in_duck = duckdb_scalar_bool(duckdb_bin, db_path, "ST_Equals(ST_GeomFromText(#{sql_quote(qw)}), ST_GeomFromText(#{sql_quote(orig_wkt)}))")
-        failures << "[FAIL] WKT #{name}: DuckDB ST_Equals false for colonnade WKT #{qw}" unless eq_in_duck == true
+        failures << "[FAIL] WKT #{name}: DuckDB ST_Equals false for queryflow WKT #{qw}" unless eq_in_duck == true
         # Reverse: DuckDB ST_AsText -> Crystal st_geom_from_wkt -> st_equals
         q_eq = extract_bool_col(session, "SELECT st_equals(st_geom_from_wkt(#{sql_quote(dw)}), #{sql_quote(orig_wkt)}) FROM geoms WHERE id = 1")
         failures << "[FAIL] WKT reverse #{name}: Crystal st_equals false for DuckDB WKT #{dw}" unless q_eq == [true]
@@ -511,7 +511,7 @@ begin
       qb = q_wkb_bytes[idx]
       dh = d_hex_wkbs[idx]["wkb_hex"].as_s?
       if orig_wkt.nil?
-        failures << "[FAIL] WKB null row: colonnade=#{qb.inspect} duckdb=#{dh.inspect}" unless qb.nil? && dh.nil?
+        failures << "[FAIL] WKB null row: queryflow=#{qb.inspect} duckdb=#{dh.inspect}" unless qb.nil? && dh.nil?
         next
       end
       if qb.nil? || dh.nil?
@@ -533,14 +533,14 @@ begin
       end
 
       # Direction 1b: Crystal Big-Endian WKB -> DuckDB ST_GeomFromWKB
-      be_hex = Colonnade::Geo::Geometry.from_wkt(orig_wkt).to_wkb(little_endian: false).hexstring
+      be_hex = QueryFlow::Geo::Geometry.from_wkt(orig_wkt).to_wkb(little_endian: false).hexstring
       unless name == "bowtie_invalid" || name == "geom_collection"
         eq_be = duckdb_scalar_bool(duckdb_bin, db_path, "ST_Equals(ST_GeomFromWKB(from_hex(#{sql_quote(be_hex)})), ST_GeomFromText(#{sql_quote(orig_wkt)}))")
         failures << "[FAIL] WKB BE Crystal->DuckDB #{name} failed" unless eq_be == true
       end
 
       # Direction 2: DuckDB ST_AsWKB -> Crystal Geometry.from_wkb & SQL st_geom_from_wkb
-      decoded_crystal = Colonnade::Geo::Geometry.from_wkb(dh.hexbytes)
+      decoded_crystal = QueryFlow::Geo::Geometry.from_wkb(dh.hexbytes)
       q_from_wkb = extract_str_col(session, "SELECT st_geom_from_wkb(#{sql_quote(dh)}) FROM geoms WHERE id = 1")
       if q_from_wkb.size != 1 || q_from_wkb[0].nil?
         failures << "[FAIL] WKB DuckDB->Crystal SQL st_geom_from_wkb #{name} returned nil"
@@ -549,7 +549,7 @@ begin
           q_eq = extract_bool_col(session, "SELECT st_equals(#{sql_quote(q_from_wkb[0].not_nil!)}, #{sql_quote(orig_wkt)}) FROM geoms WHERE id = 1")
           failures << "[FAIL] WKB DuckDB->Crystal st_equals #{name} failed (decoded=#{q_from_wkb[0]})" unless q_eq == [true]
         end
-        unless approx_eq?(Colonnade::Geo.area(decoded_crystal), Colonnade::Geo.area(Colonnade::Geo::Geometry.from_wkt(orig_wkt)))
+        unless approx_eq?(QueryFlow::Geo.area(decoded_crystal), QueryFlow::Geo.area(QueryFlow::Geo::Geometry.from_wkt(orig_wkt)))
           failures << "[FAIL] WKB DuckDB->Crystal area mismatch #{name}"
         end
       end
@@ -557,7 +557,7 @@ begin
 
     # EWKB with SRID 4326 decoded by DuckDB ST_GeomFromHEXEWKB
     checks += 1
-    ewkb_geom = Colonnade::Geo::Geometry.from_wkt("POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))").with_srid(4326)
+    ewkb_geom = QueryFlow::Geo::Geometry.from_wkt("POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))").with_srid(4326)
     ewkb_hex = ewkb_geom.to_ewkb.hexstring
     ewkb_eq = duckdb_scalar_bool(duckdb_bin, db_path, "ST_Equals(ST_GeomFromHEXEWKB(#{sql_quote(ewkb_hex)}), ST_GeomFromText('POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))'))")
     failures << "[FAIL] EWKB SRID=4326 Crystal->DuckDB ST_GeomFromHEXEWKB failed" unless ewkb_eq == true
@@ -577,7 +577,7 @@ begin
       qg = q_geojsons[idx]
       dg = d_geojsons[idx]
       if orig_wkt.nil?
-        failures << "[FAIL] GeoJSON null row: colonnade=#{qg.inspect} duckdb=#{dg.inspect}" unless qg.nil? && dg.nil?
+        failures << "[FAIL] GeoJSON null row: queryflow=#{qg.inspect} duckdb=#{dg.inspect}" unless qg.nil? && dg.nil?
         next
       end
       if qg.nil? || dg.nil?
@@ -657,7 +657,7 @@ begin
     assert_f64_parity("st_distance", qd, dd, failures)
 
     # st_distance_sphere across city pairs
-    # Colonnade uses IUGG/PostGIS mean Earth radius (6371008.8 m) while DuckDB spatial uses 6371000.0 m.
+    # QueryFlow uses IUGG/PostGIS mean Earth radius (6371008.8 m) while DuckDB spatial uses 6371000.0 m.
     # Scaling by the radius ratio verifies exact Haversine parity within 1e-6.
     checks += 1
     qs = extract_f64_col(session, "SELECT st_distance_sphere(p1, p2) FROM spheres ORDER BY id")
@@ -782,7 +782,7 @@ begin
         else
           lat_v = geom_rows[[0, 1, 6, 10][i]][5].not_nil!
           lon_v = geom_rows[[0, 1, 6, 10][i]][6].not_nil!
-          bb = Colonnade::Geo::Geohash.decode_bbox(gh)
+          bb = QueryFlow::Geo::Geohash.decode_bbox(gh)
           unless bb.contains?(lon_v, lat_v)
             failures << "[FAIL] st_geohash row #{i}: #{gh} bbox #{bb} does not contain (#{lon_v}, #{lat_v})"
           end
@@ -803,11 +803,11 @@ begin
   puts "  Checks executed: #{checks} | Failures: #{failures.size}"
   unless failures.empty?
     failures.each { |f| STDERR.puts f }
-    raise "colonnade-geo DuckDB spatial validation failed with #{failures.size} failure(s)"
+    raise "queryflow-geo DuckDB spatial validation failed with #{failures.size} failure(s)"
   end
   puts "  [PASS] Zero MemoryPool leaks (used_bytes=0, live_allocations=0)"
 ensure
   FileUtils.rm_rf(work_dir)
 end
 
-puts "PASS: colonnade-geo DuckDB spatial (GEOS) validation succeeded!"
+puts "PASS: queryflow-geo DuckDB spatial (GEOS) validation succeeded!"

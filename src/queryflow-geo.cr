@@ -1,22 +1,22 @@
 require "geo"
-require "colonnade-engine"
-require "./colonnade/geo/geometry"
-require "./colonnade/geo/wkb"
-require "./colonnade/geo/geohash"
-require "./colonnade/geo/rtree"
-require "./colonnade/geo/geo_functions"
+require "queryflow-engine"
+require "./queryflow/geo/geometry"
+require "./queryflow/geo/wkb"
+require "./queryflow/geo/geohash"
+require "./queryflow/geo/rtree"
+require "./queryflow/geo/geo_functions"
 
-module Colonnade
+module QueryFlow
   class Session
     # Registers the vectorized geospatial SQL `ST_*` scalar functions on this
-    # session (see `Colonnade::Geo.register_all` for the complete list of
+    # session (see `QueryFlow::Geo.register_all` for the complete list of
     # `st_point`, `st_distance`, `st_distance_sphere`, `st_contains`,
     # `st_within`, `st_intersects`, `st_geohash`, and OGC codec/measure UDFs).
     #
     # ```
-    # require "colonnade-geo"
+    # require "queryflow-geo"
     #
-    # session = Colonnade::Session.new
+    # session = QueryFlow::Session.new
     # session.register_geo_functions
     # batches = session.collect(session.sql("SELECT st_geohash(37.7749, -122.4194, 7)"))
     # batches.each(&.release)

@@ -1,4 +1,4 @@
-name: colonnade-geo
+name: queryflow-geo
 version: 0.1.0
 
 authors:
@@ -7,7 +7,7 @@ authors:
 description: |
   Geospatial geometries (Point, LineString, Polygon), WKT & GeoJSON codecs,
   Geohash encoding/decoding, pure-Crystal generic R-Tree spatial index,
-  and vectorized SQL ST_* UDFs for Colonnade.
+  and vectorized SQL ST_* UDFs for QueryFlow.
 
 crystal: '>= 1.22.0'
 license: MIT
@@ -16,6 +16,6 @@ dependencies:
   geo:
     github: algo-cr/geo
     version: ~> 1.0.0
-  colonnade-engine:
-    github: colonnade-cr/engine
+  queryflow-engine:
+    github: queryflow-cr/engine
     branch: main
