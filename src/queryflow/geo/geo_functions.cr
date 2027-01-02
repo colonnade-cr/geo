@@ -12,12 +12,15 @@ module QueryFlow
       @last_geom : Geometry?
       @has_last : Bool
 
+      # Initializes an empty single-entry WKT/EWKT parse cache.
       def initialize
         @last_wkt = nil
         @last_geom = nil
         @has_last = false
       end
 
+      # Parses `wkt` into a `Geometry`, returning the cached result when `wkt` matches the previous input,
+      # or `nil` if parsing fails.
       def parse(wkt : String) : Geometry?
         if @has_last && @last_wkt == wkt
           return @last_geom
@@ -37,6 +40,8 @@ module QueryFlow
     # ------------------------------------------------------------------
     # Column Element Helpers (handles dense arrays and ConstantArray)
     # ------------------------------------------------------------------
+
+    # Reads a nullable UTF-8 string from `arr` at `row`, unwrapping `Arrow::ConstantArray` if needed.
     private def self.read_string(arr : Arrow::ColumnArray, row : Int32) : String?
       if arr.is_a?(Arrow::ConstantArray)
         return read_string(arr.value, 0)
@@ -50,6 +55,7 @@ module QueryFlow
       end
     end
 
+    # Reads a nullable raw byte slice from a `Utf8ViewArray` at `row`, unwrapping `Arrow::ConstantArray`.
     private def self.read_raw_bytes(arr : Arrow::ColumnArray, row : Int32) : Bytes?
       if arr.is_a?(Arrow::ConstantArray)
         return read_raw_bytes(arr.value, 0)
@@ -63,6 +69,7 @@ module QueryFlow
       end
     end
 
+    # Reads a nullable numeric value as `Float64` from `arr` at `row`, unwrapping `Arrow::ConstantArray`.
     private def self.read_float64(arr : Arrow::ColumnArray, row : Int32) : Float64?
       if arr.is_a?(Arrow::ConstantArray)
         return read_float64(arr.value, 0)
@@ -84,6 +91,7 @@ module QueryFlow
       end
     end
 
+    # Reads a nullable integer value as `Int64` from `arr` at `row`, unwrapping `Arrow::ConstantArray`.
     private def self.read_int64(arr : Arrow::ColumnArray, row : Int32) : Int64?
       if arr.is_a?(Arrow::ConstantArray)
         return read_int64(arr.value, 0)
@@ -149,6 +157,7 @@ module QueryFlow
       end
     end
 
+    # Registers a two-argument boolean spatial predicate UDF named `name` on `session`.
     private def self.register_binary_predicate(
       session : Session,
       name : String,
@@ -171,6 +180,7 @@ module QueryFlow
       end
     end
 
+    # Registers a single-argument `Float64` spatial measure UDF named `name` on `session`.
     private def self.register_unary_measure(
       session : Session,
       name : String,
@@ -204,6 +214,7 @@ module QueryFlow
       end
     end
 
+    # Registers a single-argument constructive geometry UDF named `name` returning EWKT on `session`.
     private def self.register_unary_geom_op(
       session : Session,
       name : String,
